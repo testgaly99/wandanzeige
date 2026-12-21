@@ -1,0 +1,129 @@
+"""Brücke zum Worker: hält die WebSocket-Verbindung zum Postfach und beantwortet Befehle (Vertrag V4).
+
+Der Pi öffnet nur eine ausgehende Verbindung, also keinen Port ins Internet. Der Schlüssel geht nur
+in der Kopfzeile Authorization mit und steht nie in einer Logzeile."""
+import asyncio
+import json
+import logging
+from urllib.parse import urlsplit
+
+import aiohttp
+
+log = logging.getLogger(__name__)
+
+FEHLER_TEXT = "Das hat gerade nicht geklappt. Versuch es bitte noch einmal."
+_LOKAL = {"127.0.0.1", "::1", "localhost"}
+
+
+def wartezeit(versuch: int, hoechstens: float = 60.0) -> float:
+    """Sekunden vor dem nächsten Verbindungsversuch: 1, 2, 4 … höchstens `hoechstens`."""
+    return min(float(hoechstens), 2.0 ** min(max(versuch, 0), 30))
+
+
+def pruefe_url(url: str) -> None:
+    """Nur wss:// (TLS), damit der Schlüssel nie im Klartext läuft; ws:// nur zu diesem Rechner (Tests)."""
+    teile = urlsplit(url)
+    if (teile.scheme == "wss" and teile.hostname) or (teile.scheme == "ws" and teile.hostname in _LOKAL):
+        return
+    raise ValueError("Die Brücke verbindet nur über wss:// (ws:// nur zu diesem Rechner)")
+
+
+async def verbinde(url, schluessel, verarbeite, ping_s=30.0, pong_frist_s=10.0, max_warte_s=60.0,
+                   bei_wechsel=None) -> None:
+    """Hält die Verbindung, bis die Aufgabe abgebrochen wird. `verarbeite(befehl) -> dict` liefert die
+    V4-Antwort. Nach jedem Abbruch neu verbinden nach wartezeit(versuch); hielt die Verbindung mindestens
+    einen Ping-Abstand, beginnt es wieder bei 1 s (so treiben sich zwei Pis nicht im Sekundentakt raus).
+    `bei_wechsel(verbunden: bool)` meldet jeden Zustandswechsel einmal (True nach dem Aufbau, False vor dem
+    Warten); der erste Fehlversuch meldet False. Ausnahmen darin stoppen die Brücke nicht."""
+    pruefe_url(url)
+    if not schluessel:
+        raise ValueError("Die Brücke braucht einen Schlüssel")
+    kopf = {"Authorization": f"Bearer {schluessel}"}
+    schleife = asyncio.get_running_loop()
+    versuch = 0
+    zustand = None  # noch unbekannt
+
+    def melde(verbunden):
+        nonlocal zustand
+        if bei_wechsel is not None and verbunden != zustand:
+            try:
+                bei_wechsel(verbunden)
+            except Exception:
+                log.exception("Brücke: Rückruf bei_wechsel fehlgeschlagen")
+        zustand = verbunden
+
+    async with aiohttp.ClientSession() as sitzung:
+        while True:
+            start = schleife.time()  # nur Abstandsmessung, keine Fachzeit
+            try:
+                async with sitzung.ws_connect(url, headers=kopf) as ws:
+                    log.info("Brücke verbunden")
+                    melde(True)
+                    await _halte(ws, verarbeite, ping_s, pong_frist_s)
+                log.warning("Brücke getrennt")
+            except aiohttp.WSServerHandshakeError as e:
+                log.warning("Brücke abgelehnt (HTTP %s)", e.status)
+            except Exception as e:  # jeder andere Fehler: neu verbinden statt die Brücke sterben zu lassen
+                # nur Typ und Text: repr() trüge die Anfrage-Kopfzeilen mit dem Schlüssel
+                log.warning("Brücke getrennt (%s: %s)", type(e).__name__, e)
+            melde(False)
+            if schleife.time() - start >= ping_s:
+                versuch = 0
+            await asyncio.sleep(wartezeit(versuch, max_warte_s))
+            versuch += 1
+
+
+async def _halte(ws, verarbeite, ping_s, pong_frist_s):
+    """Liest Nachrichten, bis die Verbindung endet. Daneben: "ping" alle ping_s, ohne "pong" binnen
+    pong_frist_s wird geschlossen. Befehle laufen als eigene Aufgaben, damit ein langsamer Befehl
+    das Lesen der Pongs nicht aufhält."""
+    pong = asyncio.Event()
+    laufend = set()
+
+    async def pinge():
+        while True:
+            await asyncio.sleep(ping_s)
+            pong.clear()
+            await ws.send_str("ping")
+            try:
+                await asyncio.wait_for(pong.wait(), pong_frist_s)
+            except asyncio.TimeoutError:
+                log.warning("Brücke: kein pong binnen %s s, verbinde neu", pong_frist_s)
+                await ws.close()
+                return
+
+    pinger = asyncio.create_task(pinge())
+    try:
+        async for nachricht in ws:
+            if nachricht.type != aiohttp.WSMsgType.TEXT:
+                continue
+            if nachricht.data == "pong":
+                pong.set()
+                continue
+            aufgabe = asyncio.create_task(_beantworte(ws, nachricht.data, verarbeite))
+            laufend.add(aufgabe)
+            aufgabe.add_done_callback(laufend.discard)
+    finally:
+        pinger.cancel()
+        await asyncio.gather(pinger, return_exceptions=True)
+
+
+async def _beantworte(ws, text, verarbeite):
+    try:
+        befehl = json.loads(text)
+    except ValueError:
+        befehl = None
+    if not (isinstance(befehl, dict) and befehl.get("typ") == "befehl" and isinstance(befehl.get("id"), str)):
+        log.warning("Brücke: unlesbare Nachricht ignoriert")
+        return
+    try:
+        antwort = {**await verarbeite(befehl), "typ": "antwort", "id": befehl["id"]}  # id immer die des Befehls
+        if not isinstance(antwort.get("sprache"), str) or not isinstance(antwort.get("ende"), bool):
+            raise TypeError("Antwort ohne Text 'sprache' oder Wahrheitswert 'ende'")
+    except Exception:
+        log.exception("Brücke: Befehl %s fehlgeschlagen", befehl.get("intent"))
+        antwort = {"typ": "antwort", "id": befehl["id"], "sprache": FEHLER_TEXT, "ende": True}
+    try:
+        await ws.send_json(antwort)
+    except Exception as e:  # Verbindung weg: der Worker meldet nach seiner Wartezeit "zeit"
+        log.warning("Brücke: Antwort nicht gesendet (%s)", type(e).__name__)
