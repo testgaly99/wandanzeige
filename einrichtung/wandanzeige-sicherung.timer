@@ -1,0 +1,10 @@
+# wandanzeige-eigen: täglich 03:15, nachgeholt falls der Pi um diese Zeit aus war.
+[Unit]
+Description=Wandanzeige: tägliche Sicherung
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

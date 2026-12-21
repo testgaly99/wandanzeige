@@ -1,0 +1,8 @@
+# wandanzeige-eigen: tägliche Sicherung (ohne Geheimnisse), gestartet vom Timer.
+[Unit]
+Description=Wandanzeige: Sicherung der Einstellungen
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/wandanzeige/code/pi
+ExecStart=/usr/bin/python3 -m wandanzeige.sicherung --datenordner %h/.local/share/wandanzeige --klon %h/.local/share/wandanzeige/sicherung
