@@ -1,0 +1,39 @@
+{
+ "administrations": [],
+ "departures": [
+  {
+   "departureId": "d4",
+   "evaNumber": "8000000",
+   "journeyId": "syn-4",
+   "journeyInfo": {
+    "type": "REGULAR"
+   },
+   "platform": {
+    "name": "2"
+   },
+   "cancelled": false,
+   "time": "2027-03-01T07:10:00+01:00",
+   "timeSchedule": "2027-03-01T07:10:00+01:00",
+   "timeType": "SCHEDULE",
+   "transport": {
+    "administrationId": "syn",
+    "category": "S",
+    "categoryInternal": "S",
+    "journeyDescription": "S9",
+    "journeyNumber": 9,
+    "operationalJourneyNumber": "9",
+    "type": "CITY_TRAIN",
+    "line": {
+     "name": "S9"
+    },
+    "direction": {
+     "texts": [
+      "Musterhausen Hbf"
+     ]
+    }
+   }
+  }
+ ],
+ "meta": {},
+ "stopPlaces": []
+}
