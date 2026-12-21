@@ -1,0 +1,27 @@
+{
+  "place": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a"},
+  "previousPageCursor": "",
+  "nextPageCursor": "",
+  "stopTimes": [
+    {"place": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a", "track": "2", "scheduledTrack": "2",
+               "departure": "2027-03-01T11:19:00Z", "scheduledDeparture": "2027-03-01T12:17:00+01:00",
+               "departureTimestampReason": "PREDICTED", "cancelled": false},
+     "mode": "SUBURBAN", "realTime": true, "headsign": "Musterhausen Nord", "tripId": "syn_trip_1",
+     "routeShortName": "S9", "displayName": "S9", "cancelled": false, "tripCancelled": false},
+    {"place": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a",
+               "departure": "2027-03-01T12:20:00+01:00", "scheduledDeparture": "2027-03-01T12:20:00+01:00",
+               "departureTimestampReason": "NO_RT_DATA", "cancelled": false},
+     "mode": "BUS", "realTime": false, "headsign": "Musterhausen Süd", "tripId": "syn_trip_2",
+     "routeShortName": "999", "displayName": "999", "cancelled": false, "tripCancelled": false},
+    {"place": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a", "track": "2",
+               "departure": "2027-03-01T12:37:00+01:00", "scheduledDeparture": "2027-03-01T12:37:00+01:00",
+               "departureTimestampReason": "PREDICTED", "cancelled": true},
+     "mode": "SUBURBAN", "realTime": true, "headsign": "Musterhausen Nord", "tripId": "syn_trip_3",
+     "routeShortName": "S9", "displayName": "S9", "cancelled": true, "tripCancelled": true},
+    {"place": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a", "track": "1",
+               "departure": "2027-03-01T12:57:00+01:00", "scheduledDeparture": "2027-03-01T12:57:00+01:00",
+               "departureTimestampReason": "PREDICTED", "cancelled": false},
+     "mode": "SUBURBAN", "realTime": true, "headsign": "Musterhausen Nord", "tripId": "syn_trip_4",
+     "routeShortName": "S9", "displayName": "S9", "cancelled": false, "tripCancelled": false}
+  ]
+}

@@ -1,0 +1,82 @@
+{
+  "requestParameters": {"fromPlace": "syn_stop_a", "toPlace": "syn_stop_n"},
+  "debugOutput": {},
+  "from": {"name": "Musterhausen Start", "lat": 50.0, "lon": 10.0},
+  "to": {"name": "Musterhausen Nord", "lat": 50.1, "lon": 10.1, "stopId": "syn_stop_n"},
+  "direct": [
+    {"duration": 3600, "startTime": "2027-03-01T12:00:00+01:00", "endTime": "2027-03-01T13:00:00+01:00", "transfers": 0, "id": "syn_direct", "legs": [
+      {"mode": "WALK", "startTime": "2027-03-01T12:00:00+01:00", "endTime": "2027-03-01T13:00:00+01:00",
+       "scheduledStartTime": "2027-03-01T12:00:00+01:00", "scheduledEndTime": "2027-03-01T13:00:00+01:00",
+       "realTime": false, "scheduled": true, "duration": 3600,
+       "from": {"name": "Musterhausen Start", "lat": 50.0, "lon": 10.0},
+       "to": {"name": "Musterhausen Nord", "lat": 50.1, "lon": 10.1},
+       "legGeometry": {"points": "", "length": 0}}
+    ]}
+  ],
+  "itineraries": [
+    {"duration": 3300, "startTime": "2027-03-01T12:09:00+01:00", "endTime": "2027-03-01T13:05:00+01:00", "transfers": 1, "id": "syn_it_1", "legs": [
+      {"mode": "WALK", "startTime": "2027-03-01T12:09:00+01:00", "endTime": "2027-03-01T12:17:00+01:00",
+       "scheduledStartTime": "2027-03-01T12:09:00+01:00", "scheduledEndTime": "2027-03-01T12:17:00+01:00",
+       "realTime": false, "scheduled": true, "duration": 480,
+       "from": {"name": "Musterhausen Start", "lat": 50.0, "lon": 10.0},
+       "to": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a"},
+       "legGeometry": {"points": "", "length": 0}},
+      {"mode": "SUBURBAN", "startTime": "2027-03-01T11:19:00Z", "endTime": "2027-03-01T11:42:00Z",
+       "scheduledStartTime": "2027-03-01T12:17:00+01:00", "scheduledEndTime": "2027-03-01T12:40:00+01:00",
+       "realTime": true, "scheduled": true, "duration": 1380, "headsign": "Musterhausen Nord",
+       "tripId": "syn_trip_1", "routeShortName": "S9", "displayName": "S9", "cancelled": false,
+       "from": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a", "track": "2",
+                "departure": "2027-03-01T11:19:00Z", "scheduledDeparture": "2027-03-01T12:17:00+01:00",
+                "departureTimestampReason": "PREDICTED"},
+       "to": {"name": "Musterhausen Umstieg", "lat": 50.05, "lon": 10.05, "stopId": "syn_stop_u",
+              "arrival": "2027-03-01T11:42:00Z", "scheduledArrival": "2027-03-01T12:40:00+01:00",
+              "arrivalTimestampReason": "PROPAGATED"},
+       "legGeometry": {"points": "", "length": 0}},
+      {"mode": "BUS", "startTime": "2027-03-01T12:47:00+01:00", "endTime": "2027-03-01T13:05:00+01:00",
+       "scheduledStartTime": "2027-03-01T12:47:00+01:00", "scheduledEndTime": "2027-03-01T13:05:00+01:00",
+       "realTime": false, "scheduled": true, "duration": 1080, "headsign": "Musterhausen Nord",
+       "tripId": "syn_trip_2", "routeShortName": "999", "displayName": "999", "cancelled": false,
+       "from": {"name": "Musterhausen Umstieg", "lat": 50.05, "lon": 10.05, "stopId": "syn_stop_u",
+                "departure": "2027-03-01T12:47:00+01:00", "scheduledDeparture": "2027-03-01T12:47:00+01:00",
+                "departureTimestampReason": "NO_RT_DATA"},
+       "to": {"name": "Musterhausen Nord", "lat": 50.1, "lon": 10.1, "stopId": "syn_stop_n",
+              "arrival": "2027-03-01T13:05:00+01:00", "scheduledArrival": "2027-03-01T13:05:00+01:00",
+              "arrivalTimestampReason": "NO_RT_DATA"},
+       "legGeometry": {"points": "", "length": 0}}
+    ]},
+    {"duration": 1380, "startTime": "2027-03-01T12:29:00+01:00", "endTime": "2027-03-01T13:00:00+01:00", "transfers": 0, "id": "syn_it_2", "legs": [
+      {"mode": "WALK", "startTime": "2027-03-01T12:29:00+01:00", "endTime": "2027-03-01T12:37:00+01:00",
+       "scheduledStartTime": "2027-03-01T12:29:00+01:00", "scheduledEndTime": "2027-03-01T12:37:00+01:00",
+       "realTime": false, "scheduled": true, "duration": 480,
+       "from": {"name": "Musterhausen Start", "lat": 50.0, "lon": 10.0},
+       "to": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a"},
+       "legGeometry": {"points": "", "length": 0}},
+      {"mode": "SUBURBAN", "startTime": "2027-03-01T12:37:00+01:00", "endTime": "2027-03-01T13:00:00+01:00",
+       "scheduledStartTime": "2027-03-01T12:37:00+01:00", "scheduledEndTime": "2027-03-01T13:00:00+01:00",
+       "realTime": true, "scheduled": true, "duration": 1380, "headsign": "Musterhausen Nord",
+       "tripId": "syn_trip_3", "routeShortName": "S9", "displayName": "S9", "cancelled": true,
+       "from": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a",
+                "departure": "2027-03-01T12:37:00+01:00", "scheduledDeparture": "2027-03-01T12:37:00+01:00",
+                "departureTimestampReason": "PREDICTED", "cancelled": true},
+       "to": {"name": "Musterhausen Nord", "lat": 50.1, "lon": 10.1, "stopId": "syn_stop_n",
+              "arrival": "2027-03-01T13:00:00+01:00", "scheduledArrival": "2027-03-01T13:00:00+01:00",
+              "arrivalTimestampReason": "PREDICTED", "cancelled": true},
+       "legGeometry": {"points": "", "length": 0}}
+    ]},
+    {"duration": 1380, "startTime": "2027-03-01T12:57:00+01:00", "endTime": "2027-03-01T13:20:00+01:00", "transfers": 0, "id": "syn_it_3", "legs": [
+      {"mode": "SUBURBAN", "startTime": "2027-03-01T12:57:00+01:00", "endTime": "2027-03-01T13:20:00+01:00",
+       "scheduledStartTime": "2027-03-01T12:57:00+01:00", "scheduledEndTime": "2027-03-01T13:20:00+01:00",
+       "realTime": false, "scheduled": true, "duration": 1380, "headsign": "Musterhausen Nord",
+       "tripId": "syn_trip_4", "routeShortName": "S9", "displayName": "S9",
+       "from": {"name": "Musterhausen Mitte", "lat": 50.01, "lon": 10.01, "stopId": "syn_stop_a",
+                "departure": "2027-03-01T12:57:00+01:00", "scheduledDeparture": "2027-03-01T12:57:00+01:00",
+                "departureTimestampReason": "NO_RT_DATA"},
+       "to": {"name": "Musterhausen Nord", "lat": 50.1, "lon": 10.1, "stopId": "syn_stop_n",
+              "arrival": "2027-03-01T13:20:00+01:00", "scheduledArrival": "2027-03-01T13:20:00+01:00",
+              "arrivalTimestampReason": "NO_RT_DATA"},
+       "legGeometry": {"points": "", "length": 0}}
+    ]}
+  ],
+  "previousPageCursor": "",
+  "nextPageCursor": ""
+}
