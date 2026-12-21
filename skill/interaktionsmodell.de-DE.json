@@ -1,0 +1,182 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "zug anzeige",
+      "intents": [
+        {
+          "name": "ZuegeZeigen",
+          "slots": [{"name": "filter", "type": "FILTER_TEXT"}],
+          "samples": [
+            "zeig die Züge",
+            "zeig mir die Abfahrten",
+            "wann fährt der nächste Zug",
+            "wann fährt der nächste Bus",
+            "zeig {filter}",
+            "zeig mir {filter}",
+            "Abfahrten {filter}"
+          ]
+        },
+        {
+          "name": "Ausblenden",
+          "slots": [],
+          "samples": ["ausblenden", "blende alles aus", "mach die Anzeige weg", "Anzeige aus"]
+        },
+        {
+          "name": "RouteFrage",
+          "slots": [
+            {"name": "ziel", "type": "ZIEL_ORT"},
+            {"name": "zeit", "type": "AMAZON.TIME"},
+            {"name": "datum", "type": "AMAZON.DATE"},
+            {"name": "richtung", "type": "RICHTUNG"},
+            {"name": "zeitbezug", "type": "ZEITBEZUG"}
+          ],
+          "samples": [
+            "wie komme ich nach {ziel}",
+            "wie komme ich {richtung} nach {ziel}",
+            "wie komme ich {richtung} nach {ziel} {zeitbezug} {zeit}",
+            "wie komme ich {richtung} nach {ziel} {zeitbezug} {zeit} am {datum}",
+            "wie komme ich {zeitbezug} {zeit} nach {ziel}",
+            "wie komme ich um {zeit} nach {ziel}",
+            "ich will um {zeit} in {ziel} {zeitbezug}",
+            "ich muss um {zeit} in {ziel} {zeitbezug}",
+            "ich will am {datum} um {zeit} in {ziel} {zeitbezug}",
+            "wann fährt der nächste Zug nach {ziel}",
+            "Verbindung nach {ziel}",
+            "Verbindung {richtung} nach {ziel}"
+          ]
+        },
+        {
+          "name": "RouteFrageSuche",
+          "slots": [{"name": "ziel", "type": "AMAZON.SearchQuery"}],
+          "samples": [
+            "bring mich nach {ziel}",
+            "ich möchte nach {ziel} fahren",
+            "Fahrt nach {ziel}"
+          ]
+        },
+        {
+          "name": "RouteStarten",
+          "slots": [],
+          "samples": ["starte die Route", "ja starte die Route", "los geht's", "Route starten", "warne mich vor der Abfahrt"]
+        },
+        {
+          "name": "RouteBeenden",
+          "slots": [],
+          "samples": ["beende die Route", "Route beenden", "Route abbrechen", "ich brauche die Warnung nicht mehr"]
+        },
+        {
+          "name": "Warnung",
+          "slots": [
+            {"name": "linie", "type": "LINIE"},
+            {"name": "zeit", "type": "AMAZON.TIME"}
+          ],
+          "samples": [
+            "warne mich vor der {linie} um {zeit}",
+            "warne mich vor dem Zug um {zeit}",
+            "sag mir Bescheid wegen der {linie} um {zeit}",
+            "überwache die {linie} um {zeit}"
+          ]
+        },
+        {
+          "name": "FavoritSpeichern",
+          "slots": [{"name": "name", "type": "FAVORIT_NAME"}],
+          "samples": ["speichere das als {name}", "merk dir das als {name}", "Favorit {name} speichern"]
+        },
+        {
+          "name": "FavoritStarten",
+          "slots": [{"name": "name", "type": "FAVORIT_NAME"}],
+          "samples": ["starte {name}", "fahre {name}", "Favorit {name}", "ich fahre zu {name}"]
+        },
+        {
+          "name": "Pause",
+          "slots": [
+            {"name": "bis", "type": "AMAZON.DATE"},
+            {"name": "nur_am", "type": "AMAZON.DATE"}
+          ],
+          "samples": [
+            "Urlaub bis {bis}",
+            "Pause bis {bis}",
+            "keine Warnungen bis {bis}",
+            "am {nur_am} fahre ich nicht",
+            "keine Fahrt am {nur_am}"
+          ]
+        },
+        {
+          "name": "BildschirmAn",
+          "slots": [],
+          "samples": ["Bildschirm an", "schalte den Bildschirm ein", "mach den Bildschirm an"]
+        },
+        {
+          "name": "EinstellungenZeigen",
+          "slots": [],
+          "samples": ["zeig die Einstellungen", "Einstellungen", "öffne die Einstellungen"]
+        },
+        {
+          "name": "PasswortZuruecksetzen",
+          "slots": [],
+          "samples": ["Passwort zurücksetzen", "ich habe das Passwort vergessen", "neues Passwort"]
+        },
+        {
+          "name": "Auswahl",
+          "slots": [{"name": "nummer", "type": "AMAZON.NUMBER"}],
+          "samples": ["{nummer}", "Nummer {nummer}", "die {nummer}", "Auswahl {nummer}"]
+        },
+        {"name": "AMAZON.YesIntent", "samples": []},
+        {"name": "AMAZON.NoIntent", "samples": []},
+        {"name": "AMAZON.HelpIntent", "samples": []},
+        {"name": "AMAZON.StopIntent", "samples": []},
+        {"name": "AMAZON.CancelIntent", "samples": []},
+        {"name": "AMAZON.FallbackIntent", "samples": []}
+      ],
+      "types": [
+        {
+          "name": "ZIEL_ORT",
+          "values": [
+            {"name": {"value": "Musterhausen Mitte"}},
+            {"name": {"value": "Musterhausen Süd"}},
+            {"name": {"value": "Musterhausen Nord"}},
+            {"name": {"value": "Testdorf"}}
+          ]
+        },
+        {
+          "name": "FILTER_TEXT",
+          "values": [
+            {"name": {"value": "nur Busse"}},
+            {"name": {"value": "nur Züge"}},
+            {"name": {"value": "nur Bus 999"}},
+            {"name": {"value": "nur S9"}}
+          ]
+        },
+        {
+          "name": "RICHTUNG",
+          "values": [
+            {"name": {"value": "von zuhause", "synonyms": ["von hier", "ab hier", "von daheim"]}},
+            {"name": {"value": "nach zuhause", "synonyms": ["zurück", "heim", "nach Hause"]}}
+          ]
+        },
+        {
+          "name": "ZEITBEZUG",
+          "values": [
+            {"name": {"value": "ab", "synonyms": ["losfahren um", "abfahren um"]}},
+            {"name": {"value": "an", "synonyms": ["bis", "spätestens", "sein", "da sein", "ankommen"]}}
+          ]
+        },
+        {
+          "name": "LINIE",
+          "values": [
+            {"name": {"value": "S9"}},
+            {"name": {"value": "999", "synonyms": ["Bus 999"]}}
+          ]
+        },
+        {
+          "name": "FAVORIT_NAME",
+          "values": [
+            {"name": {"value": "Arbeit"}},
+            {"name": {"value": "Schule"}},
+            {"name": {"value": "Oma"}}
+          ]
+        }
+      ]
+    }
+  }
+}
