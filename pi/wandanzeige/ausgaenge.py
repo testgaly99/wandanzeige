@@ -1,0 +1,113 @@
+"""Ausgänge: Handy (ntfy), Alexa-Gerät (Voice Monkey), Bildschirm an/aus.
+
+Regeln: Jede Sende-Funktion prüft zuerst `kontingent.darf(jetzt)` und wirft nie eine Ausnahme nach
+außen (Rückgabe True/False). Thema und Token stehen nie in einer Logzeile, auch nicht in Fehlertexten
+von aiohttp (die enthalten die URL), darum wird nur der Ausnahme-Typ geloggt.
+"""
+import asyncio
+import glob
+import logging
+
+import aiohttp
+
+log = logging.getLogger(__name__)
+
+NTFY_SERVER = "https://ntfy.sh"
+VOICE_MONKEY_URL = "https://api-v3.voicemonkey.io/trigger"
+_FRIST = aiohttp.ClientTimeout(total=10)
+_NETZFEHLER = (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError)  # ValueError: Umbruch in Kopfzeile
+
+
+def _kopf(text: str) -> str:
+    """Steuerzeichen (Umbruch, Tab …) werden zu Leerzeichen, sonst lehnt aiohttp die Kopfzeile ab."""
+    return "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in text)
+
+
+async def _sende(sitzung, name, kontingent, jetzt, **post_args) -> bool:
+    if not kontingent.darf(jetzt):
+        log.warning("%s: Kontingent erreicht, kein Aufruf", name)
+        return False
+    kontingent.zaehle(jetzt)  # ein Versuch kostet Kontingent, auch wenn er scheitert
+    try:
+        async with sitzung.post(timeout=_FRIST, **post_args) as antwort:
+            if antwort.status >= 400:
+                log.warning("%s: HTTP %s", name, antwort.status)
+                return False
+    except _NETZFEHLER as e:
+        log.warning("%s: Fehler %s", name, type(e).__name__)  # nie str(e): enthält die URL
+        return False
+    return True
+
+
+async def sende_handy(sitzung, thema, titel, text, wichtig, kontingent, jetzt) -> bool:
+    """ntfy: POST an https://ntfy.sh/<thema>, Priorität 5 (max) bei wichtig, sonst 3 (default)."""
+    return await _sende(
+        sitzung, "ntfy", kontingent, jetzt,
+        url=f"{NTFY_SERVER}/{thema}",
+        headers={"Title": _kopf(titel), "Priority": "5" if wichtig else "3"},
+        data=text.encode("utf-8"))
+
+
+async def voice_monkey(sitzung, token, geraet, kontingent, jetzt) -> bool:
+    """Löst ein Routine-Trigger-Gerät aus. Token im Authorization-Kopf, nie in der URL."""
+    return await _sende(
+        sitzung, "voice_monkey", kontingent, jetzt,
+        url=VOICE_MONKEY_URL,
+        headers={"Authorization": f"Bearer {token}"},
+        json={"device": geraet})
+
+
+def bildschirm_befehl(an: bool, methode: str) -> list[str] | None:
+    if methode == "wlr-randr":
+        return ["wlr-randr", "--output", "DSI-1", "--on" if an else "--off"]
+    if methode == "bl_power":
+        # das Muster wird in schalte_bildschirm ohne Shell aufgelöst, der Wert kommt über stdin
+        return ["tee", "/sys/class/backlight/*/bl_power"]
+    return None  # "schwarz": die Seite zeigt Schwarz
+
+
+async def schalte_bildschirm(an: bool, methode: str) -> bool:
+    if methode not in ("wlr-randr", "bl_power", "schwarz"):
+        log.warning("Bildschirm: unbekannte Methode %s", methode)
+        return False
+    befehl = bildschirm_befehl(an, methode)
+    if befehl is None:
+        return True
+    stdin = None
+    if methode == "bl_power":
+        dateien = glob.glob(befehl[1])
+        if not dateien:
+            log.warning("Bildschirm: kein bl_power gefunden")
+            return False
+        befehl, stdin = [befehl[0], *dateien], b"0\n" if an else b"1\n"
+    try:
+        proz = await asyncio.create_subprocess_exec(
+            *befehl, stdin=asyncio.subprocess.PIPE if stdin else None,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        await asyncio.wait_for(proz.communicate(stdin), timeout=10)
+    except (OSError, asyncio.TimeoutError) as e:
+        log.warning("Bildschirm: %s fehlgeschlagen (%s)", methode, type(e).__name__)
+        return False
+    if proz.returncode != 0:
+        log.warning("Bildschirm: %s endete mit %s", methode, proz.returncode)
+        return False
+    return True
+
+
+class Attrappe:
+    """Gleiche Funktionen, schreibt nur in `protokoll` (ohne Thema und Token). Für Demo und Tests."""
+
+    def __init__(self):
+        self.protokoll: list[tuple] = []
+
+    async def sende_handy(self, sitzung, thema, titel, text, wichtig, kontingent, jetzt) -> bool:
+        self.protokoll.append(("handy", titel, text, wichtig))
+        return True
+
+    async def voice_monkey(self, sitzung, token, geraet, kontingent, jetzt) -> bool:
+        self.protokoll.append(("voice_monkey", geraet))
+        return True
+
+    async def schalte_bildschirm(self, an: bool, methode: str) -> bool:
+        self.protokoll.append(("bildschirm", an, methode))
+        return True
