@@ -1,0 +1,5 @@
+{"results":[
+{"id":"t1","project_id":"syn-p3","content":"Spaeter","checked":false,"is_deleted":false,"due":{"date":"2027-03-10","is_recurring":false,"string":"10 Mar"}},
+{"id":"t2","project_id":"syn-p3","content":"Ohne Datum","checked":false,"is_deleted":false,"due":null},
+{"id":"t3","project_id":"syn-p3","content":"Heute mit Uhrzeit","checked":false,"is_deleted":false,"due":{"date":"2027-03-05T09:00:00","is_recurring":false}}
+],"next_cursor":"syn-cursor-t"}
