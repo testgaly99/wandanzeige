@@ -1,0 +1,12 @@
+// wandanzeige-eigen: von einrichten.sh verwaltet, wird bei Aenderung ohne Sicherung ersetzt.
+// Automatische Sicherheitsupdates, taeglich (03:00, siehe apt-daily-upgrade-wandanzeige.conf), Neustart um 03:30.
+// @PI_ORIGIN@ ersetzt einrichten.sh zur Laufzeit (Herkunft laut apt-cache policy).
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+Unattended-Upgrade::Origins-Pattern {
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+    "origin=Debian,codename=${distro_codename},label=Debian";
+    "origin=@PI_ORIGIN@,codename=${distro_codename}";
+};
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "03:30";

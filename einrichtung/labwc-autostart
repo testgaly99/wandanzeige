@@ -1,0 +1,30 @@
+#!/bin/sh
+# wandanzeige-eigen: von einrichten.sh verwaltet, wird bei Aenderung ohne Sicherung ersetzt.
+# Kiosk: Chromium zeigt die Anzeige; stuerzt er ab oder wird beendet, startet die Schleife ihn neu.
+# Die neueste Schleife gewinnt: sie beendet eine alte (PID-Datei) und laeuft, solange die Datei ihre PID enthaelt.
+# BROWSER und URL sind nur fuer Proben am PC ueberschreibbar.
+BROWSER="${KIOSK_BROWSER:-chromium}"
+URL="${KIOSK_URL:-http://127.0.0.1:8080/anzeige}"
+PIDDATEI="${XDG_RUNTIME_DIR:-/tmp}/wandanzeige-kiosk.pid"
+(
+  ICH="$(sh -c 'echo $PPID')"   # PID dieser Subshell ($$ waere die des Elternprozesses)
+  ALT="$(cat "$PIDDATEI" 2>/dev/null)"
+  if [ -n "$ALT" ] && [ "$ALT" != "$ICH" ]; then pkill -P "$ALT" 2>/dev/null; kill "$ALT" 2>/dev/null; fi
+  echo "$ICH" > "$PIDDATEI"
+  while [ "$(cat "$PIDDATEI" 2>/dev/null)" = "$ICH" ]; do
+    # Warten (hoechstens 60 s), bis der Dienst irgendeine HTTP-Antwort liefert, auch 4xx/5xx; danach starten wir trotzdem.
+    i=0
+    until python3 -c 'import sys,urllib.request,urllib.error
+try: urllib.request.urlopen(sys.argv[1], timeout=2)
+except urllib.error.HTTPError: pass' "$URL" 2>/dev/null || [ "$i" -ge 30 ]; do
+      i=$((i+1)); sleep 2
+    done
+    [ "$(cat "$PIDDATEI" 2>/dev/null)" = "$ICH" ] || break
+    # UNGEPRUEFT bis G1: --hide-crash-restore-bubble (Stromausfall), Translate aus
+    $BROWSER --kiosk --noerrdialogs --disable-infobars --no-first-run \
+      --hide-crash-restore-bubble --disable-features=Translate \
+      --password-store=basic --ozone-platform=wayland \
+      "$URL"
+    sleep 3
+  done
+) &

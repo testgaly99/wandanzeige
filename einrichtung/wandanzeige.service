@@ -1,0 +1,15 @@
+# wandanzeige-eigen: von einrichten.sh verwaltet, wird bei Aenderung ohne Sicherung ersetzt.
+[Unit]
+Description=Wandanzeige (Abfahrten, Warnung)
+# Kein network-online.target: im User-Manager gibt es das nicht; das Programm muss ohne Netz starten koennen.
+
+[Service]
+WorkingDirectory=%h/wandanzeige/code/pi
+# UNGEPRUEFT bis G1: Socket-Name von labwc (fuer wlr-randr).
+Environment=WAYLAND_DISPLAY=wayland-0
+ExecStart=/usr/bin/python3 -m wandanzeige --datenordner %h/.local/share/wandanzeige
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
