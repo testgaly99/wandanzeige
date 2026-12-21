@@ -1,0 +1,65 @@
+{
+  "ansicht": "EINSTELLUNGEN_QR",
+  "uhr": {
+    "zeit": "07:05",
+    "datum": "Montag, 1. März"
+  },
+  "frische": {
+    "stand": "07:05",
+    "veraltet": false,
+    "text": null
+  },
+  "hinweis": null,
+  "widgets": [
+    {
+      "art": "uhr",
+      "groesse": "gross",
+      "daten": {}
+    },
+    {
+      "art": "kalender",
+      "groesse": "mittel",
+      "daten": {
+        "termine": [
+          {
+            "farbe": "#4a90d9",
+            "titel": "Zahnarzt",
+            "tag": "heute",
+            "zeit": "08:00"
+          },
+          {
+            "farbe": "#d98a4a",
+            "titel": "Müll rausstellen",
+            "tag": "morgen",
+            "zeit": null
+          }
+        ]
+      }
+    },
+    {
+      "art": "todos",
+      "groesse": "mittel",
+      "daten": {
+        "aufgaben": [
+          {
+            "titel": "Paket abholen",
+            "faellig": "heute"
+          },
+          {
+            "titel": "Blumen gießen",
+            "faellig": null
+          }
+        ]
+      }
+    }
+  ],
+  "abfahrten": null,
+  "route": null,
+  "warnung": null,
+  "auswahl": null,
+  "qr": {
+    "url": "http://wandanzeige.local:8080/einstellungen",
+    "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\"></svg>"
+  },
+  "code": null
+}

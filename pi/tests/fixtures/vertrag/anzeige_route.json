@@ -1,0 +1,116 @@
+{
+  "ansicht": "ROUTE",
+  "uhr": {
+    "zeit": "07:05",
+    "datum": "Montag, 1. März"
+  },
+  "frische": {
+    "stand": "07:05",
+    "veraltet": false,
+    "text": null
+  },
+  "hinweis": null,
+  "widgets": [
+    {
+      "art": "uhr",
+      "groesse": "gross",
+      "daten": {}
+    },
+    {
+      "art": "kalender",
+      "groesse": "mittel",
+      "daten": {
+        "termine": [
+          {
+            "farbe": "#4a90d9",
+            "titel": "Zahnarzt",
+            "tag": "heute",
+            "zeit": "08:00"
+          },
+          {
+            "farbe": "#d98a4a",
+            "titel": "Müll rausstellen",
+            "tag": "morgen",
+            "zeit": null
+          }
+        ]
+      }
+    },
+    {
+      "art": "todos",
+      "groesse": "mittel",
+      "daten": {
+        "aufgaben": [
+          {
+            "titel": "Paket abholen",
+            "faellig": "heute"
+          },
+          {
+            "titel": "Blumen gießen",
+            "faellig": null
+          }
+        ]
+      }
+    }
+  ],
+  "abfahrten": null,
+  "route": {
+    "ziel": "Testdorf",
+    "ankunft_bis": "13:00",
+    "plan_a": {
+      "losgehen": "12:09",
+      "abschnitte": [
+        {
+          "art": "zug",
+          "linie": "S9",
+          "von": "Musterhausen",
+          "nach": "Beispielstadt",
+          "ab": "12:17",
+          "an": "12:41",
+          "status": "PUENKTLICH",
+          "status_text": "pünktlich"
+        },
+        {
+          "art": "bus",
+          "linie": "999",
+          "von": "Beispielstadt",
+          "nach": "Testdorf",
+          "ab": "12:50",
+          "an": "13:05",
+          "status": "VERSPAETET",
+          "status_text": "+3"
+        }
+      ]
+    },
+    "plan_b": {
+      "losgehen": "12:29",
+      "abschnitte": [
+        {
+          "art": "fuss",
+          "linie": null,
+          "von": "Musterhausen",
+          "nach": "Musterhausen Bf",
+          "ab": "12:29",
+          "an": "12:34",
+          "status": "KEINE_PROGNOSE",
+          "status_text": "keine Prognose"
+        },
+        {
+          "art": "zug",
+          "linie": "S9",
+          "von": "Musterhausen",
+          "nach": "Beispielstadt",
+          "ab": "12:37",
+          "an": "13:01",
+          "status": "KEINE_PROGNOSE",
+          "status_text": "keine Prognose"
+        }
+      ]
+    },
+    "quelle": "Verbindungsdaten: Transitous – transitous.org/sources"
+  },
+  "warnung": null,
+  "auswahl": null,
+  "qr": null,
+  "code": null
+}

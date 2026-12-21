@@ -1,0 +1,20 @@
+{
+  "ansicht": "UHR_WIRD_GESTELLT",
+  "uhr": {
+    "zeit": "--:--",
+    "datum": ""
+  },
+  "frische": {
+    "stand": null,
+    "veraltet": true,
+    "text": "Uhrzeit wird gestellt"
+  },
+  "hinweis": null,
+  "widgets": [],
+  "abfahrten": null,
+  "route": null,
+  "warnung": null,
+  "auswahl": null,
+  "qr": null,
+  "code": null
+}

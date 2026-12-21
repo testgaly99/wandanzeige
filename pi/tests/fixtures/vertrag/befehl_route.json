@@ -1,0 +1,13 @@
+{
+  "typ": "befehl",
+  "id": "syn_b2",
+  "anfrage_typ": "IntentRequest",
+  "intent": "RouteFrage",
+  "slots": {
+    "ziel": "Testdorf",
+    "zeit": "13:00",
+    "datum": "2027-03-01",
+    "richtung": "von zuhause",
+    "zeitbezug": "an"
+  }
+}

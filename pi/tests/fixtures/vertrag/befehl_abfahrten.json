@@ -1,0 +1,9 @@
+{
+  "typ": "befehl",
+  "id": "syn_b1",
+  "anfrage_typ": "IntentRequest",
+  "intent": "ZuegeZeigen",
+  "slots": {
+    "filter": "nur Busse"
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "ansicht": "WARNUNG",
+  "uhr": {
+    "zeit": "12:06",
+    "datum": "Montag, 1. März"
+  },
+  "frische": {
+    "stand": "12:06",
+    "veraltet": false,
+    "text": null
+  },
+  "hinweis": null,
+  "widgets": [
+    {
+      "art": "uhr",
+      "groesse": "gross",
+      "daten": {}
+    },
+    {
+      "art": "kalender",
+      "groesse": "mittel",
+      "daten": {
+        "termine": [
+          {
+            "farbe": "#4a90d9",
+            "titel": "Zahnarzt",
+            "tag": "heute",
+            "zeit": "08:00"
+          },
+          {
+            "farbe": "#d98a4a",
+            "titel": "Müll rausstellen",
+            "tag": "morgen",
+            "zeit": null
+          }
+        ]
+      }
+    },
+    {
+      "art": "todos",
+      "groesse": "mittel",
+      "daten": {
+        "aufgaben": [
+          {
+            "titel": "Paket abholen",
+            "faellig": "heute"
+          },
+          {
+            "titel": "Blumen gießen",
+            "faellig": null
+          }
+        ]
+      }
+    }
+  ],
+  "abfahrten": null,
+  "route": null,
+  "warnung": {
+    "los_in_min": 15,
+    "losgehen": "12:21",
+    "plan": {
+      "losgehen": "12:21",
+      "abschnitte": [
+        {
+          "art": "bus",
+          "linie": "999",
+          "von": "Musterhausen",
+          "nach": "Testdorf",
+          "ab": "12:29",
+          "an": "13:05",
+          "status": "PUENKTLICH",
+          "status_text": "pünktlich"
+        }
+      ]
+    },
+    "plan_b_aktiv": true,
+    "text": "Die S9 um 12:17 fällt aus. Plan B: Geh um 12:21 los, der Bus 999 fährt um 12:29 nach Testdorf.",
+    "danach": [],
+    "quelle": "Verbindungsdaten: Transitous – transitous.org/sources"
+  },
+  "auswahl": null,
+  "qr": null,
+  "code": null
+}

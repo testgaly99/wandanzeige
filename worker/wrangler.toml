@@ -1,0 +1,31 @@
+# SKILL_ID und PI_SCHLUESSEL sind Secrets (wrangler secret put) und stehen nicht hier.
+name = "wandanzeige"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+WARTEZEIT_MS = "6000"
+
+[[durable_objects.bindings]]
+name = "POSTFACH"
+class_name = "Postfach"
+
+# Gratis-Plan: nur Durable Objects mit SQLite-Speicher
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Postfach"]
+
+# Umgebungen erben Bindungen, vars und Migrationen nicht: alles wiederholen.
+[env.test]
+[env.test.vars]
+UMGEBUNG = "test"
+WARTEZEIT_MS = "6000"
+
+[[env.test.durable_objects.bindings]]
+name = "POSTFACH"
+class_name = "Postfach"
+
+[[env.test.migrations]]
+tag = "v1"
+new_sqlite_classes = ["Postfach"]

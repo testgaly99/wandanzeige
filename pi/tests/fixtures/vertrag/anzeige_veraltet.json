@@ -1,0 +1,106 @@
+{
+  "ansicht": "ABFAHRTEN",
+  "uhr": {
+    "zeit": "07:05",
+    "datum": "Montag, 1. März"
+  },
+  "frische": {
+    "stand": "07:05",
+    "veraltet": true,
+    "text": "Keine Verbindung seit 7:05, Daten veraltet"
+  },
+  "hinweis": null,
+  "widgets": [
+    {
+      "art": "uhr",
+      "groesse": "gross",
+      "daten": {}
+    },
+    {
+      "art": "kalender",
+      "groesse": "mittel",
+      "daten": {
+        "termine": [
+          {
+            "farbe": "#4a90d9",
+            "titel": "Zahnarzt",
+            "tag": "heute",
+            "zeit": "08:00"
+          },
+          {
+            "farbe": "#d98a4a",
+            "titel": "Müll rausstellen",
+            "tag": "morgen",
+            "zeit": null
+          }
+        ]
+      }
+    },
+    {
+      "art": "todos",
+      "groesse": "mittel",
+      "daten": {
+        "aufgaben": [
+          {
+            "titel": "Paket abholen",
+            "faellig": "heute"
+          },
+          {
+            "titel": "Blumen gießen",
+            "faellig": null
+          }
+        ]
+      }
+    }
+  ],
+  "abfahrten": {
+    "filter_text": null,
+    "zeilen": [
+      {
+        "linie": "S9",
+        "ziel": "Beispielstadt",
+        "art": "zug",
+        "zeit": "07:12",
+        "in_min": 7,
+        "status": "PUENKTLICH",
+        "status_text": "pünktlich",
+        "gleis": "1"
+      },
+      {
+        "linie": "S9",
+        "ziel": "Testdorf",
+        "art": "zug",
+        "zeit": "07:20",
+        "in_min": 15,
+        "status": "VERSPAETET",
+        "status_text": "+5",
+        "gleis": "2"
+      },
+      {
+        "linie": "999",
+        "ziel": "Beispielstadt",
+        "art": "bus",
+        "zeit": "07:24",
+        "in_min": 19,
+        "status": "KEINE_PROGNOSE",
+        "status_text": "keine Prognose",
+        "gleis": null
+      },
+      {
+        "linie": "999",
+        "ziel": "Testdorf",
+        "art": "bus",
+        "zeit": "07:40",
+        "in_min": 35,
+        "status": "AUSFALL",
+        "status_text": "fällt aus",
+        "gleis": null
+      }
+    ]
+  },
+  "route": null,
+  "warnung": null,
+  "auswahl": null,
+  "qr": null,
+  "code": null
+}

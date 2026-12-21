@@ -1,0 +1,12 @@
+{
+  "name": "wandanzeige-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@peculiar/x509": "3.1.0",
+    "wrangler": "4.176.0"
+  }
+}

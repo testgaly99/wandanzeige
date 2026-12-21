@@ -1,0 +1,106 @@
+{
+  "einstellungen": {
+    "heimat": {
+      "name": "Musterhausen",
+      "lat": null,
+      "lon": null,
+      "stop_id": ""
+    },
+    "linien": [
+      "S9",
+      "999"
+    ],
+    "openboards_station": "",
+    "abfahrten_quellen": {
+      "zug": "openboards",
+      "bus": "openboards"
+    },
+    "fussweg_min": 5,
+    "warnvorlauf_min": 20,
+    "schlaf_ab": "01:00",
+    "spaetestens_wach": "10:00",
+    "kanaele": {
+      "bildschirm": true,
+      "handy": true,
+      "lampen": true,
+      "ansage": true
+    },
+    "feiertage_bayern": true,
+    "mariae_himmelfahrt": false,
+    "feste_fahrten": [
+      {
+        "name": "Arbeit",
+        "wochentage": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "zeit": "07:27",
+        "ankunft": false,
+        "ziel": {
+          "name": "Beispielstadt",
+          "lat": null,
+          "lon": null,
+          "stop_id": ""
+        }
+      }
+    ],
+    "favoriten": {
+      "Arbeit": {
+        "name": "Beispielstadt",
+        "lat": null,
+        "lon": null,
+        "stop_id": ""
+      }
+    },
+    "kalender": [
+      {
+        "name": "Kalender 1",
+        "farbe": "#4a90d9"
+      },
+      {
+        "name": "Kalender 2",
+        "farbe": "#d98a4a"
+      }
+    ],
+    "todoist_projekt": "",
+    "widgets": [
+      {
+        "art": "uhr",
+        "an": true,
+        "groesse": "gross"
+      },
+      {
+        "art": "kalender",
+        "an": true,
+        "groesse": "mittel"
+      },
+      {
+        "art": "todos",
+        "an": true,
+        "groesse": "mittel"
+      }
+    ],
+    "datenfrische_min": 3,
+    "bildschirm_methode": "wlr-randr",
+    "voice_monkey_geraete": {
+      "lampen": "",
+      "ansage": ""
+    },
+    "worker_url": "",
+    "repo_url": "",
+    "port": 8080
+  },
+  "geheimnisse": {
+    "ics_1": "gesetzt",
+    "ics_2": "leer",
+    "todoist_token": "leer",
+    "ntfy_thema": "gesetzt",
+    "voice_monkey_token": "leer",
+    "db_client_id": "leer",
+    "db_api_key": "leer",
+    "pi_schluessel": "gesetzt"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "ansicht": "SCHLAF",
+  "uhr": {
+    "zeit": "07:05",
+    "datum": "Montag, 1. März"
+  },
+  "frische": {
+    "stand": "07:05",
+    "veraltet": false,
+    "text": null
+  },
+  "hinweis": null,
+  "widgets": [],
+  "abfahrten": null,
+  "route": null,
+  "warnung": null,
+  "auswahl": null,
+  "qr": null,
+  "code": null
+}

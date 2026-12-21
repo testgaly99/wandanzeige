@@ -1,0 +1,274 @@
+"""Einstellungen, Geheimnisse und Zustand (Vertrag V2). Standardwerte sind neutral."""
+import copy
+import json
+import os
+import re
+import shutil
+import tempfile
+from pathlib import Path
+
+# Nie verändern: wer Standardwerte braucht, nimmt copy.deepcopy(STANDARD) (so macht es lade()).
+STANDARD = {
+    "heimat": None,
+    "linien": [],
+    "openboards_station": "",
+    "abfahrten_quellen": {"zug": "openboards", "bus": "openboards"},
+    "fussweg_min": 5,
+    "warnvorlauf_min": 20,
+    "schlaf_ab": "01:00",
+    "spaetestens_wach": "10:00",
+    "kanaele": {"bildschirm": True, "handy": True, "lampen": True, "ansage": True},
+    "feiertage_bayern": True,
+    "mariae_himmelfahrt": False,
+    "feste_fahrten": [],
+    "favoriten": {},
+    "kalender": [{"name": "Kalender 1", "farbe": "#4a90d9"},
+                 {"name": "Kalender 2", "farbe": "#d98a4a"}],
+    "todoist_projekt": "",
+    "widgets": [{"art": "uhr", "an": True, "groesse": "gross"},
+                {"art": "kalender", "an": True, "groesse": "mittel"},
+                {"art": "todos", "an": True, "groesse": "mittel"}],
+    "datenfrische_min": 3,
+    "bildschirm_methode": "wlr-randr",
+    "voice_monkey_geraete": {"lampen": "", "ansage": ""},
+    "worker_url": "",
+    "repo_url": "",
+    "port": 8080,
+}
+
+GEHEIMNISSE = ("ics_1", "ics_2", "todoist_token", "ntfy_thema", "voice_monkey_token",
+               "db_client_id", "db_api_key", "pi_schluessel", "passwort_hash", "passwort_salz")
+
+_ZEIT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_FARBE = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def _fehler(pfad, text):
+    raise ValueError(f"{pfad}: {text}")
+
+
+def _zahl(pfad, w, minimum=0):
+    if type(w) is not int or w < minimum:
+        _fehler(pfad, f"ganze Zahl ab {minimum} erwartet")
+
+
+def _text(pfad, w):
+    if not isinstance(w, str):
+        _fehler(pfad, "Text erwartet")
+
+
+def _zeit(pfad, w):
+    if not isinstance(w, str) or not _ZEIT.fullmatch(w):
+        _fehler(pfad, "Uhrzeit HH:MM erwartet")
+
+
+def _bool(pfad, w):
+    if not isinstance(w, bool):
+        _fehler(pfad, "ja/nein erwartet")
+
+
+def _ort(pfad, w):
+    if not isinstance(w, dict) or set(w) != {"name", "lat", "lon", "stop_id"}:
+        _fehler(pfad, "Ort mit name, lat, lon, stop_id erwartet")
+    _text(pfad + ".name", w["name"])
+    _text(pfad + ".stop_id", w["stop_id"])
+    for k in ("lat", "lon"):
+        if w[k] is not None and (isinstance(w[k], bool) or not isinstance(w[k], (int, float))):
+            _fehler(f"{pfad}.{k}", "Zahl oder leer erwartet")
+
+
+def _dict_mit(pfad, w, pruefer):
+    """dict mit genau den Schlüsseln aus pruefer (Name -> Prüffunktion)."""
+    if not isinstance(w, dict) or set(w) != set(pruefer):
+        _fehler(pfad, f"genau die Schlüssel {sorted(pruefer)} erwartet")
+    for k, f in pruefer.items():
+        f(f"{pfad}.{k}", w[k])
+
+
+def _liste(pfad, w, f):
+    if not isinstance(w, list):
+        _fehler(pfad, "Liste erwartet")
+    for i, x in enumerate(w):
+        f(f"{pfad}[{i}]", x)
+
+
+def _auswahl(*erlaubt):
+    def f(pfad, w):
+        if w not in erlaubt:
+            _fehler(pfad, f"eines von {erlaubt} erwartet")
+    return f
+
+
+def _fahrt(pfad, w):
+    _dict_mit(pfad, w, {
+        "name": _text,
+        "wochentage": lambda p, x: _liste(p, x, lambda q, d: (_zahl(q, d), d <= 6 or _fehler(q, "0–6 erwartet"))),
+        "zeit": _zeit, "ankunft": _bool, "ziel": _ort})
+
+
+def _widget(pfad, w):
+    _dict_mit(pfad, w, {"art": _auswahl("uhr", "kalender", "todos"), "an": _bool,
+                        "groesse": _auswahl("klein", "mittel", "gross")})
+
+
+def _kalender(pfad, w):
+    _dict_mit(pfad, w, {"name": _text,
+                        "farbe": lambda p, x: _FARBE.fullmatch(x) or _fehler(p, "Farbe #rrggbb erwartet")
+                        if isinstance(x, str) else _fehler(p, "Farbe #rrggbb erwartet")})
+
+
+def _favoriten(pfad, w):
+    if not isinstance(w, dict):
+        _fehler(pfad, "Name -> Ort erwartet")
+    for k, o in w.items():
+        _ort(f"{pfad}.{k}", o)
+
+
+_PRUEFER = {
+    "heimat": lambda p, w: w is None or _ort(p, w),
+    "linien": lambda p, w: _liste(p, w, _text),
+    "openboards_station": _text,
+    "abfahrten_quellen": lambda p, w: _dict_mit(p, w, {"zug": _text, "bus": _text}),
+    "fussweg_min": _zahl,
+    "warnvorlauf_min": _zahl,
+    "schlaf_ab": _zeit,
+    "spaetestens_wach": _zeit,
+    "kanaele": lambda p, w: _dict_mit(p, w, {k: _bool for k in ("bildschirm", "handy", "lampen", "ansage")}),
+    "feiertage_bayern": _bool,
+    "mariae_himmelfahrt": _bool,
+    "feste_fahrten": lambda p, w: _liste(p, w, _fahrt),
+    "favoriten": _favoriten,
+    "kalender": lambda p, w: _liste(p, w, _kalender),
+    "todoist_projekt": _text,
+    "widgets": lambda p, w: _liste(p, w, _widget),
+    "datenfrische_min": _zahl,
+    "bildschirm_methode": _auswahl("wlr-randr", "bl_power", "schwarz"),
+    "voice_monkey_geraete": lambda p, w: _dict_mit(p, w, {"lampen": _text, "ansage": _text}),
+    "worker_url": _text,
+    "repo_url": _text,
+    "port": lambda p, w: (_zahl(p, w, 1), w <= 65535 or _fehler(p, "Port bis 65535")),
+}
+
+
+def pruefe(daten: dict) -> dict:
+    """Prüft (auch Teil-)Einstellungen; ValueError bei unbekannten Schlüsseln oder falschen Typen.
+
+    Regel: Auf oberster Ebene reicht ein Teil-dict (nur die geänderten Schlüssel). Ein
+    verschachteltes dict (z. B. `kanaele`, `abfahrten_quellen`, `voice_monkey_geraete`, ein Ort,
+    ein Widget) muss dagegen vollständig sein, sonst ValueError."""
+    if not isinstance(daten, dict):
+        raise ValueError("Einstellungen müssen ein dict sein")
+    for k in daten:
+        if k not in _PRUEFER:
+            raise ValueError(f"unbekannter Schlüssel: {k}")
+    for k, w in daten.items():
+        _PRUEFER[k](k, w)
+    return daten
+
+
+def _atomar_schreiben(pfad, daten, rechte=None):
+    pfad = Path(pfad)
+    pfad.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=pfad.parent, prefix=pfad.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            json.dump(daten, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())  # Stromausfall zwischen Schreiben und Umbenennen
+        if rechte is not None:
+            os.chmod(tmp, rechte)
+        os.replace(tmp, pfad)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _lies(pfad):
+    """dict aus Datei; None, wenn sie fehlt; ValueError, wenn kaputt."""
+    pfad = Path(pfad)
+    if not pfad.exists():
+        return None
+    try:
+        d = json.loads(pfad.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as x:
+        raise ValueError(str(x))
+    if not isinstance(d, dict):
+        raise ValueError("kein JSON-Objekt")
+    return d
+
+
+def _kaputt_ziel(pfad):
+    ziel = pfad.with_name(pfad.name + ".kaputt")
+    n = 1
+    while ziel.exists():
+        n += 1
+        ziel = pfad.with_name(f"{pfad.name}.kaputt{n}")
+    return ziel
+
+
+def _sichere_kaputt(pfad):
+    pfad = Path(pfad)
+    os.replace(pfad, _kaputt_ziel(pfad))
+
+
+def _kopiere_kaputt(pfad):
+    """Kopie `*.kaputt`, Original bleibt. Kopieren kann bei unlesbarer Datei scheitern: dann nur Hinweis."""
+    pfad = Path(pfad)
+    try:
+        inhalt = pfad.read_bytes()
+        # schon eine Kopie mit gleichem Inhalt: keine weitere (Neustart-Schleife füllt sonst die SD-Karte)
+        if any(k.read_bytes() == inhalt for k in pfad.parent.glob(pfad.name + ".kaputt*") if k.is_file()):
+            return
+        shutil.copy2(pfad, _kaputt_ziel(pfad))
+    except OSError:
+        pass
+
+
+def lade(pfad) -> dict:
+    """Einstellungen laden, fehlende Schlüssel aus STANDARD. Kaputt -> *.kaputt, dann STANDARD."""
+    try:
+        d = _lies(pfad)
+        if d is not None:
+            pruefe(d)
+    except ValueError:
+        _sichere_kaputt(pfad)
+        d = None
+    return {**copy.deepcopy(STANDARD), **(d or {})}
+
+
+def speichere(pfad, daten: dict) -> None:
+    pruefe(daten)
+    _atomar_schreiben(pfad, daten)
+
+
+def lade_geheimnisse(pfad) -> dict:
+    """Fehlende Datei -> {} (Erststart). Vorhandene, aber kaputte oder unlesbare Datei ->
+    Kopie `*.kaputt`, das Original bleibt liegen, dann ValueError (nie {}: sonst sähe es nach
+    Erststart aus und das Passwort könnte neu gesetzt werden). Beim nächsten Start kommt derselbe Fehler."""
+    try:
+        d = _lies(pfad) or {}
+    except ValueError:
+        _kopiere_kaputt(pfad)
+        raise ValueError(f"Geheimnisse-Datei kaputt oder unlesbar: {pfad}")
+    return {k: v for k, v in d.items() if k in GEHEIMNISSE}
+
+
+def speichere_geheimnisse(pfad, daten: dict) -> None:
+    for k, v in daten.items():
+        if k not in GEHEIMNISSE or not isinstance(v, str):
+            raise ValueError(f"unbekanntes Geheimnis: {k}")
+    _atomar_schreiben(pfad, daten, rechte=0o600)
+
+
+def lade_zustand(pfad) -> dict:
+    """Fehlende Datei -> {}. Kaputte Datei -> nach `*.kaputt` gesichert (wie `lade`), dann {}."""
+    try:
+        return _lies(pfad) or {}
+    except ValueError:
+        _sichere_kaputt(pfad)
+        return {}
+
+
+def speichere_zustand(pfad, daten: dict) -> None:
+    _atomar_schreiben(pfad, daten)
