@@ -550,3 +550,36 @@ def test_als_dict_aus_dict_rund_ueber_json():
     assert g == f
     leer = feste_fahrten_heute(_fest(), date(2027, 6, 1), {})[0]
     assert UeberwachteFahrt.aus_dict(json.loads(json.dumps(leer.als_dict()))) == leer
+
+
+# --- Unterwegs-Zweig ohne Schleife (Ruling A2.1-R8) -------------------------------------
+def _unterwegs_alt(l, jetzt):
+    """Die frühere Schleife, nur zum Vergleich."""
+    j, p = jetzt.astimezone(UTC), l.astimezone(UTC)
+    while p - timedelta(minutes=5) > j:
+        p -= timedelta(minutes=5)
+    return p.astimezone(BERLIN) if p > j else None
+
+
+def test_unterwegs_gleiches_ergebnis_wie_die_alte_schleife():
+    f = fahrt(Verbindung((S9(ist=0), BUS())))
+    f.gemeldet.add("UNTERWEGS")
+    l = T(12, 50)
+    mikro = timedelta(microseconds=1)
+    rasterpunkt = l - timedelta(minutes=20)
+    for j in (rasterpunkt, rasterpunkt - mikro, rasterpunkt + mikro, l, l - mikro, l + mikro,
+              l + timedelta(minutes=7), l - timedelta(hours=3), l - timedelta(minutes=5),
+              l - timedelta(minutes=5, microseconds=1), l - timedelta(minutes=5) + mikro,
+              l - timedelta(minutes=12, seconds=30)):
+        assert naechste_abfrage(f, j) == _unterwegs_alt(l, j), j
+
+
+def test_unterwegs_nach_neustart_mit_epoche_ist_schnell():
+    import time
+    f = fahrt(Verbindung((S9(ist=0), BUS())))
+    f.gemeldet.add("UNTERWEGS")
+    start = time.perf_counter()
+    p = naechste_abfrage(f, datetime(2000, 1, 1, tzinfo=UTC))
+    assert time.perf_counter() - start < 0.5
+    l = T(12, 50)
+    assert p is not None and p <= datetime(2000, 1, 1, 0, 5, tzinfo=UTC) and (l - p) % timedelta(minutes=5) == timedelta(0)

@@ -126,10 +126,10 @@ def naechste_abfrage(f: UeberwachteFahrt, jetzt: datetime, vorlauf_min: int = 20
     d, l = _anker(f)
     j = _u(jetzt)
     if "UNTERWEGS" in f.gemeldet:
-        p = l
-        while p - timedelta(minutes=5) > j:
-            p -= timedelta(minutes=5)
-        return p.astimezone(BERLIN) if p > j else None
+        if l <= j:
+            return None
+        schritt = timedelta(minutes=5)  # kleinster Punkt l - k*5 Min. nach j, ohne Schleife (R8)
+        return (l - ((l - j - timedelta(microseconds=1)) // schritt) * schritt).astimezone(BERLIN)
     punkte, t = [d - timedelta(minutes=vorlauf_min)], d - timedelta(minutes=90)
     while t < d - timedelta(minutes=25):
         punkte.append(t)
