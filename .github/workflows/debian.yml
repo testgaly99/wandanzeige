@@ -1,0 +1,43 @@
+# Testet bei jedem Push auf main und bei jedem Pull Request in Debian trixie (wie der Raspberry Pi) mit den Debian-Paketen, nicht mit pip.
+# Bewusst KEIN Zeitplan (schedule): geplante Workflows werden nach 60 Tagen ohne Aktivitaet abgeschaltet, und ein Zeitplan braucht Pflege.
+# Bewusst KEINE fremden Actions (kein "uses:"): alte Action-Versionen werden von GitHub abgeschaltet; das waere Pflege, die Anzeige soll wartungsfrei bleiben.
+name: debian-trixie
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Pakete installieren
+        run: |
+          set -euo pipefail
+          apt-get update
+          # Laufzeit-Pakete wie auf dem Pi (einrichten.sh) + Testwerkzeuge; git: Auschecken und test_sicherung; systemd: systemd-analyze
+          apt-get install -y --no-install-recommends ca-certificates git tzdata systemd \
+            python3 python3-aiohttp python3-icalendar python3-recurring-ical-events python3-qrcode \
+            python3-pytest python3-multidict python3-yarl
+      - name: Auschecken (ohne fremde Action)
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+      - name: pytest (Standard-Auswahl aus pytest.ini)
+        working-directory: pi
+        run: python3 -m pytest tests
+      - name: Shell-Syntax
+        run: bash -n einrichtung/einrichten.sh
+      - name: systemd-analyze verify
+        # ExecStart zeigt auf /usr/bin/python3 (im Container vorhanden), so melden sich nur echte Syntaxfehler; --user wegen %h und User-Dienst.
+        run: |
+          set -euo pipefail
+          systemd-analyze --user verify einrichtung/wandanzeige.service einrichtung/wandanzeige-sicherung.service einrichtung/wandanzeige-sicherung.timer
