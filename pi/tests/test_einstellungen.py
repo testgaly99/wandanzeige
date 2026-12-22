@@ -12,6 +12,8 @@ from wandanzeige import einstellungen as e
 def test_standard_ohne_private_werte():
     s = e.STANDARD
     assert s["heimat"] is None and s["linien"] == [] and s["openboards_station"] == ""
+    # OpenBoards liefert nur Schienenverkehr, Busse kommen deshalb aus Transitous.
+    assert s["abfahrten_quellen"] == {"zug": "openboards", "bus": "transitous"}
     assert s["feste_fahrten"] == [] and s["favoriten"] == {}
     assert s["repo_url"] == "" and s["worker_url"] == "" and s["mariae_himmelfahrt"] is False
     assert s["fussweg_min"] == 5 and s["warnvorlauf_min"] == 20 and s["port"] == 8080

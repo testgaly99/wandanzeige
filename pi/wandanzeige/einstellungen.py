@@ -12,7 +12,7 @@ STANDARD = {
     "heimat": None,
     "linien": [],
     "openboards_station": "",
-    "abfahrten_quellen": {"zug": "openboards", "bus": "openboards"},
+    "abfahrten_quellen": {"zug": "openboards", "bus": "transitous"},
     "fussweg_min": 5,
     "warnvorlauf_min": 20,
     "schlaf_ab": "01:00",

@@ -13,7 +13,7 @@
     "openboards_station": "",
     "abfahrten_quellen": {
       "zug": "openboards",
-      "bus": "openboards"
+      "bus": "transitous"
     },
     "fussweg_min": 5,
     "warnvorlauf_min": 20,
