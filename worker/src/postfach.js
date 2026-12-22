@@ -3,6 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 export const MIN_SCHLUESSEL = 32; // kürzere PI_SCHLUESSEL gelten als nicht gesetzt
+export const MAX_KETTEN = 4; // gemerkte Prüfergebnisse der Alexa-Signatur (signatur.js), das älteste fällt heraus
 const OFFEN = 1; // WebSocket.readyState OPEN
 
 /** Vergleicht zwei Texte in konstanter Zeit; die Laufzeit hängt nur von der Länge von `soll` ab. */
@@ -104,5 +105,19 @@ export class Postfach extends DurableObject {
   befehl(nachricht, wartezeitMs) {
     const pi = this.ctx.getWebSockets().findLast((ws) => ws.readyState === OFFEN);
     return this.kern.befehl(nachricht, wartezeitMs, pi ? (text) => pi.send(text) : null);
+  }
+
+  // Dauerhafter Speicher für geprüfte Alexa-Zertifikatsketten (Ruling A1.12-R1): kalte Isolates brauchen
+  // dann kein x509. Nur index.js schreibt hierher, und nur nach einer erfolgreichen vollen Prüfung.
+  async ketteLesen(schluessel) {
+    return (await this.ctx.storage.get("ketten"))?.get(schluessel);
+  }
+
+  async ketteMerken(schluessel, wert) {
+    const ketten = (await this.ctx.storage.get("ketten")) ?? new Map();
+    ketten.delete(schluessel);
+    ketten.set(schluessel, wert);
+    while (ketten.size > MAX_KETTEN) ketten.delete(ketten.keys().next().value);
+    await this.ctx.storage.put("ketten", ketten);
   }
 }

@@ -2,7 +2,7 @@
 // Ohne Netz: Zertifikate kommen aus testca.mjs, die Kette aus einem eingesetzten `holeKette`.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { pruefeAlexaAnfrage, x509 } from "../src/signatur.js";
+import { kettenCache, pruefeAlexaAnfrage, wurzelnVorbereiten, x509 } from "../src/signatur.js";
 import { erzeugeTestCa, erzeugeZertifikat } from "./testca.mjs";
 
 const JETZT = new Date("2027-01-15T10:00:00Z");
@@ -39,6 +39,7 @@ async function pruefe({
   wurzeln = [mit.wurzelPem],
   skillId = SKILL,
   jetzt = JETZT,
+  ablage,
 } = {}) {
   const kopfzeilen = new Headers();
   if (url !== null) kopfzeilen.set("SignatureCertChainUrl", url);
@@ -49,7 +50,7 @@ async function pruefe({
     if (kette instanceof Error) throw kette;
     return kette;
   };
-  const ergebnis = await pruefeAlexaAnfrage({ kopfzeilen, rohtext, jetzt, holeKette, wurzeln, skillId });
+  const ergebnis = await pruefeAlexaAnfrage({ kopfzeilen, rohtext, jetzt, holeKette, wurzeln, skillId, ablage });
   return { ...ergebnis, geholt };
 }
 
@@ -213,4 +214,147 @@ test("fehlende oder kaputte Argumente führen zur Ablehnung, nie zu einem Fehler
   for (const args of [undefined, null, {}, { kopfzeilen: new Headers() }]) {
     assert.equal((await pruefeAlexaAnfrage(args)).ok, false);
   }
+});
+
+// --- Zwischenspeicher (Ruling A1.12-R1): je Anfrage bleiben URL, Signatur, Zeitstempel und Zeitfenster Pflicht ---
+
+// Zählt, wie oft x509 PEM-Text parst (PemConverter.decode) und Ketten baut (buildToAnchor), per Attrappe.
+async function zaehleX509(schritt) {
+  const { PemConverter, X509ChainBuilder } = await x509;
+  const echt = { decode: PemConverter.decode, bauen: X509ChainBuilder.prototype.buildToAnchor };
+  const zahl = { decode: 0, bauen: 0 };
+  PemConverter.decode = function (...a) { zahl.decode++; return echt.decode.apply(this, a); };
+  X509ChainBuilder.prototype.buildToAnchor = function (...a) { zahl.bauen++; return echt.bauen.apply(this, a); };
+  try {
+    zahl.ergebnis = await schritt();
+  } finally {
+    PemConverter.decode = echt.decode;
+    X509ChainBuilder.prototype.buildToAnchor = echt.bauen;
+  }
+  return zahl;
+}
+
+// Attrappe für den Speicher des Durable Objects (in index.js: Postfach.ketteLesen / ketteMerken).
+function fakeAblage() {
+  return { daten: new Map(), gemerkt: [],
+    async lies(k) { return this.daten.get(k); },
+    async merke(k, w) { this.gemerkt.push(k); this.daten.set(k, w); } };
+}
+
+const STUNDE = 3_600_000;
+const spaeter = (ms) => new Date(JETZT.getTime() + ms);
+
+test("zweiter Aufruf mit derselben Kette parst kein x509, Signatur und Zeitstempel werden trotzdem geprüft", async () => {
+  const mit = await erzeugeTestCa();
+  const erst = await zaehleX509(() => pruefe({ mit }));
+  assert.equal(erst.ergebnis.ok, true);
+  assert.ok(erst.decode > 0 && erst.bauen === 1, "erster Aufruf prüft voll");
+  const zweit = await zaehleX509(() => pruefe({ mit }));
+  assert.deepEqual(zweit, { decode: 0, bauen: 0, ergebnis: { ok: true, geholt: [URL_OK] } });
+  const fremd = await (await erzeugeTestCa()).signiere(anfrage());
+  const falsch = await zaehleX509(() => pruefe({ mit, signatur: fremd }));
+  assert.deepEqual([falsch.decode, ...abgelehnt(falsch.ergebnis)], [0, false, "Signatur falsch"]);
+  const alt = await zaehleX509(() => pruefe({ mit, rohtext: anfrage({ zeit: vor(151) }) }));
+  assert.deepEqual(abgelehnt(alt.ergebnis), [false, "Zeitstempel außerhalb 150 s"]);
+  const url = await zaehleX509(() => pruefe({ mit, url: "https://s3.amazonaws.com/boese/echo-api-cert.pem" }));
+  assert.deepEqual(abgelehnt(url.ergebnis), [false, "Ketten-URL ungültig"]);
+});
+
+test("kaltes Isolate: Prüfergebnis aus dem Speicher des Postfachs, ohne x509", async () => {
+  const mit = await erzeugeTestCa();
+  const ablage = fakeAblage();
+  assert.equal((await pruefe({ mit, ablage })).ok, true);
+  assert.equal(ablage.gemerkt.length, 1);
+  const [wert] = ablage.daten.values();
+  assert.deepEqual(Object.keys(wert).sort(), ["bis", "spki", "von"]);
+  assert.ok(wert.spki instanceof ArrayBuffer);
+  kettenCache.clear(); // wie ein frisches Isolate
+  const kalt = await zaehleX509(() => pruefe({ mit, ablage }));
+  assert.deepEqual([kalt.decode, kalt.bauen, kalt.ergebnis.ok], [0, 0, true]);
+  assert.equal(ablage.gemerkt.length, 1, "Treffer aus dem Speicher wird nicht erneut geschrieben");
+  kettenCache.clear();
+  const ohneAblage = await zaehleX509(() => pruefe({ mit }));
+  assert.ok(ohneAblage.bauen === 1 && ohneAblage.ergebnis.ok, "ohne Speicher wieder voll geprüft");
+});
+
+test("Schlüssel ist nie die URL allein: eine andere Kette unter derselben URL wird neu geprüft", async () => {
+  const mit = await erzeugeTestCa();
+  const ablage = fakeAblage();
+  assert.equal((await pruefe({ mit, ablage })).ok, true);
+  const fremd = await erzeugeTestCa(); // gleiche URL, gleiche Wurzeln, aber andere Kette
+  const r = await zaehleX509(() => pruefe({ mit: fremd, wurzeln: [mit.wurzelPem], ablage }));
+  assert.deepEqual([r.bauen, ...abgelehnt(r.ergebnis), r.ergebnis.geholt], [1, false, "Kette nicht vertrauenswürdig", [URL_OK]]);
+  // dieselbe Kette mit anderer Wurzelmenge ist ebenfalls ein neuer Schlüssel
+  const andere = await zaehleX509(() => pruefe({ mit, wurzeln: [fremd.wurzelPem], ablage }));
+  assert.deepEqual([andere.bauen, ...abgelehnt(andere.ergebnis)], [1, false, "Kette nicht vertrauenswürdig"]);
+});
+
+test("abgelaufenes Zeitfenster wird abgelehnt, auch aus dem Zwischenspeicher und aus dem Postfach", async () => {
+  // Das Zwischenzertifikat läuft vor dem Blatt ab: das Fenster ist die Schnittmenge über die ganze Kette.
+  const mit = await mitZwischen([{ ca: true, nichtNach: spaeter(STUNDE) }]);
+  const ablage = fakeAblage();
+  assert.equal((await pruefe({ mit, ablage })).ok, true);
+  const nachher = spaeter(2 * STUNDE);
+  const args = { mit, ablage, jetzt: nachher, rohtext: anfrage({ zeit: nachher }) };
+  const warm = await zaehleX509(() => pruefe(args));
+  assert.deepEqual([warm.decode, ...abgelehnt(warm.ergebnis)], [0, false, "Zertifikat zeitlich ungültig"]);
+  kettenCache.clear();
+  const kalt = await zaehleX509(() => pruefe(args));
+  assert.deepEqual([kalt.decode, ...abgelehnt(kalt.ergebnis)], [0, false, "Zertifikat zeitlich ungültig"]);
+  // vor dem Beginn ebenso (Blatt erst ab JETZT - 1 h gültig)
+  const jung = await erzeugeTestCa({ nichtVor: vor(3600) });
+  assert.equal((await pruefe({ mit: jung })).ok, true);
+  const frueher = vor(7200);
+  const r = await pruefe({ mit: jung, jetzt: frueher, rohtext: anfrage({ zeit: frueher }) });
+  assert.deepEqual(abgelehnt(r), [false, "Zertifikat zeitlich ungültig"]);
+});
+
+test("nur Erfolge werden gemerkt, höchstens 4 Ketten im Isolate", async () => {
+  const ablage = fakeAblage();
+  kettenCache.clear();
+  const fremd = await erzeugeTestCa();
+  assert.equal((await pruefe({ wurzeln: [fremd.wurzelPem], ablage })).ok, false);
+  assert.equal((await pruefe({ mit: await erzeugeTestCa({ nichtNach: vor(1) }), ablage })).ok, false);
+  assert.equal((await pruefe({ signatur: "%%%", ablage })).ok, false); // Kette gut, Signatur kaputt
+  assert.deepEqual(ablage.gemerkt.length, 1, "nur die gute Kette aus dem letzten Fall");
+  assert.equal(kettenCache.size, 1);
+  for (let i = 0; i < 5; i++) assert.equal((await pruefe({ mit: await erzeugeTestCa() })).ok, true);
+  assert.equal(kettenCache.size, 4);
+});
+
+test("Wurzeln werden je Isolate nur einmal geparst, auch vorab beim Modulstart", async () => {
+  const wurzel = await erzeugeZertifikat({ name: "W1", ca: true });
+  const blatt = (n) => erzeugeZertifikat({ name: n, aussteller: wurzel, san: SAN });
+  const mit = (b) => ({ wurzelPem: wurzel.pem, blattPem: b.pem, signiere: b.signiere });
+  const [b1, b2] = [await blatt("B1"), await blatt("B2")];
+  const erst = await zaehleX509(() => pruefe({ mit: mit(b1) }));
+  assert.deepEqual([erst.decode, erst.ergebnis.ok], [2, true], "Kette und Wurzel");
+  const zweit = await zaehleX509(() => pruefe({ mit: mit(b2) }));
+  assert.deepEqual([zweit.decode, zweit.ergebnis.ok], [1, true], "nur die neue Kette");
+  const vorab = await erzeugeZertifikat({ name: "W2", ca: true });
+  await wurzelnVorbereiten([vorab.pem]);
+  const b3 = await erzeugeZertifikat({ name: "B3", aussteller: vorab, san: SAN });
+  const dritt = await zaehleX509(() => pruefe({ mit: { wurzelPem: vorab.pem, blattPem: b3.pem, signiere: b3.signiere } }));
+  assert.deepEqual([dritt.decode, dritt.ergebnis.ok], [1, true], "Wurzel schon vorab geparst");
+  await wurzelnVorbereiten(["kein pem"]); // wirft nicht
+  assert.deepEqual(abgelehnt(await pruefe({ wurzeln: ["kein pem"] })), [false, "Wurzeln unlesbar"]);
+});
+
+test("kaputter oder unerreichbarer Speicher des Postfachs führt zur vollen Prüfung, nie zur Annahme", async () => {
+  const mit = await erzeugeTestCa();
+  kettenCache.clear();
+  const kaputt = { async lies() { return { spki: new ArrayBuffer(3), von: 0, bis: Infinity }; }, async merke() {} };
+  const r1 = await zaehleX509(() => pruefe({ mit, ablage: kaputt }));
+  assert.deepEqual([r1.bauen, r1.ergebnis.ok], [1, true]);
+  kettenCache.clear();
+  const weg = { async lies() { throw new Error("weg"); }, async merke() { throw new Error("weg"); } };
+  const r2 = await zaehleX509(() => pruefe({ mit, ablage: weg }));
+  assert.deepEqual([r2.bauen, r2.ergebnis.ok], [1, true]);
+  // ein fremder Schlüssel im Speicher macht eine Signatur nicht gültig
+  kettenCache.clear();
+  const andere = await erzeugeTestCa();
+  const { X509Certificate } = await x509;
+  const spki = new X509Certificate(andere.blattPem).publicKey.rawData;
+  const falsch = { async lies() { return { spki, von: 0, bis: Infinity }; }, async merke() {} };
+  assert.deepEqual(abgelehnt(await pruefe({ mit, ablage: falsch })), [false, "Signatur falsch"]);
 });

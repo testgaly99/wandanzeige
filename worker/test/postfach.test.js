@@ -13,7 +13,7 @@ registerHooks({
 });
 globalThis.WebSocketRequestResponsePair = class { constructor(anfrage, antwort) { this.paar = [anfrage, antwort]; } };
 
-const { Postfach, PostfachKern, gleichKonstant, zugangErlaubt } = await import("../src/postfach.js");
+const { MAX_KETTEN, Postfach, PostfachKern, gleichKonstant, zugangErlaubt } = await import("../src/postfach.js");
 const worker = (await import("../src/index.js")).default;
 
 const SCHLUESSEL = "test-token-123-test-token-123-test-token-123"; // erkennbar erfunden, 44 Zeichen
@@ -236,4 +236,29 @@ test("neue Pi-Verbindung schließt die alte (immer nur ein Pi)", async () => {
   pf.befehl(BEFEHL, 10);
   assert.equal(neuServer.gesendet.length, 1);
   assert.equal(alt.gesendet.length, 0);
+});
+
+// --- Gemerkte Prüfergebnisse der Alexa-Signatur (Ruling A1.12-R1) ---------------
+
+function fakeSpeicher() {
+  return { daten: new Map(), schreiben: 0,
+    async get(k) { return this.daten.get(k); },
+    async put(k, w) { this.schreiben++; this.daten.set(k, w); } };
+}
+
+test("Postfach merkt sich Prüfergebnisse dauerhaft, höchstens MAX_KETTEN, das älteste fällt heraus", async () => {
+  assert.equal(MAX_KETTEN, 4);
+  const ctx = fakeCtx();
+  ctx.storage = fakeSpeicher();
+  const pf = new Postfach(ctx, {});
+  assert.equal(await pf.ketteLesen("k0"), undefined, "leerer Speicher");
+  const wert = (i) => ({ spki: new Uint8Array([i]).buffer, von: i, bis: i + 1 });
+  for (let i = 0; i <= MAX_KETTEN; i++) await pf.ketteMerken(`k${i}`, wert(i));
+  assert.equal(await pf.ketteLesen("k0"), undefined);
+  for (let i = 1; i <= MAX_KETTEN; i++) assert.deepEqual(await pf.ketteLesen(`k${i}`), wert(i));
+  await pf.ketteMerken("k1", wert(1)); // erneut gemerkt: rückt nach hinten
+  await pf.ketteMerken("k9", wert(9));
+  assert.deepEqual([...ctx.storage.daten.get("ketten").keys()], ["k3", "k4", "k1", "k9"]);
+  // ein neues Objekt (Neustart nach Ruhezustand) liest denselben Speicher
+  assert.deepEqual(await new Postfach(ctx, {}).ketteLesen("k9"), wert(9));
 });
