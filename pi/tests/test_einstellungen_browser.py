@@ -1,0 +1,573 @@
+"""Browser-Tests der Einstellungs-Oberfläche (A1.15): Playwright, Marker `browser`, Handy 390 × 844.
+
+Ein kleiner Nachbau von V5 (aiohttp auf Port 0, eigener Thread) liefert `web/einstellungen.*` und verhält sich
+wie `einstellungen_api.py` (Origin-Prüfung, Cookie `sitzung`, Fehlertexte, `pruefe` aus `einstellungen.py`).
+Er liefert wie das echte Backend nur die vier Dateien `einstellungen.{html,css,js,webmanifest}`.
+Screenshots nur bei Fehlschlag.
+Aufruf: .venv/Scripts/python -m pytest tests/test_einstellungen_browser.py -m browser
+"""
+import asyncio
+import copy
+import json
+import re
+import threading
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import pytest
+from aiohttp import web
+
+from wandanzeige import einstellungen as einst
+
+pytestmark = pytest.mark.browser
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+VERTRAG = Path(__file__).resolve().parent / "fixtures" / "vertrag"
+PASSWORT = "test-passwort-123"
+COOKIE = "test-sitzung-abc"
+ERLAUBTE_DATEIEN = {"/einstellungen", "/einstellungen.css", "/einstellungen.js", "/einstellungen.webmanifest"}
+SEITEN = ["anzeige", "linien", "wege", "warnungen", "fahrten", "favoriten", "schlaf", "kalender", "todos",
+          "verbindungen", "status", "sicherung"]
+WERT_MAX = 4096  # wie einstellungen_api.WERT_MAX
+STATUS = {"quellen": [{"name": "Abfahrten", "ok": True, "letzter_erfolg": "2027-01-04T07:05:00+01:00"},
+                      {"name": "Kalender", "ok": False, "letzter_erfolg": None}],
+          "kontingente": [{"name": "voice_monkey", "stand": 12, "grenze": 200, "stopp_bei": 180}],
+          "bruecke": {"verbunden": True, "seit": "2027-01-04T06:00:00+01:00"},
+          "sicherung": {"letzte": "2027-01-04T03:00:00+01:00", "ok": True}}
+ORTE = [{"name": "Beispielstadt Mitte", "lat": 48.1, "lon": 11.5, "stop_id": "syn:1"},
+        {"name": "Beispielstadt Nord", "lat": 48.2, "lon": 11.6, "stop_id": "syn:2"}]
+
+
+def _antwort(status, daten=None, cookie=False):
+    r = web.json_response(daten, status=status) if daten is not None else web.Response(status=status)
+    if cookie:
+        r.set_cookie("sitzung", COOKIE, path="/", httponly=True, samesite="Strict")
+    return r
+
+
+class Probeseite:
+    """V5-Nachbau. `aufrufe` = (Methode, Pfad, Body) aller API-Aufrufe."""
+
+    def __init__(self):
+        self.basis = ""
+        self.reset()
+
+    def reset(self):
+        d = json.loads((VERTRAG / "einstellungen_get.json").read_text(encoding="utf-8"))
+        self.einstellungen, self.geheimnisse = d["einstellungen"], d["geheimnisse"]
+        self.aufrufe, self.setzen_verboten, self.code = [], False, "482913"
+        self.ortssuche_fehler = False
+
+    @web.middleware
+    async def _schutz(self, request, handler):
+        if request.path.startswith("/api/"):
+            body = await request.json() if request.can_read_body else None
+            self.aufrufe.append((request.method, request.path, body))
+        if request.method == "POST" and request.headers.get("Origin", "") != self.basis:
+            return _antwort(403, {"fehler": "Anfrage von fremder Seite abgelehnt."})
+        offen = request.path in ("/api/anmelden", "/api/passwort-setzen", "/api/passwort-neu") \
+            or not request.path.startswith("/api/")
+        if not offen and request.cookies.get("sitzung") != COOKIE:
+            return _antwort(403, {"fehler": "Bitte anmelden."})
+        return await handler(request)
+
+    async def _datei(self, request):
+        name = request.match_info["name"]
+        pfad = WEB / name
+        if not re.fullmatch(r"[\w.-]+", name) or not pfad.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(pfad)
+
+    async def _seite(self, _):
+        return web.FileResponse(WEB / "einstellungen.html")
+
+    async def _anmelden(self, request):
+        if (await request.json()).get("passwort") != PASSWORT:
+            return _antwort(403, {"fehler": "Falsches Passwort."})
+        return _antwort(204, cookie=True)
+
+    async def _setzen(self, request):
+        if self.setzen_verboten:
+            return _antwort(403, {"fehler": "Ersteinrichtung bitte über die Adresse aus dem QR-Code."})
+        pw = (await request.json()).get("passwort")
+        if not isinstance(pw, str) or not 8 <= len(pw) <= 200:
+            return _antwort(400, {"fehler": "Das Passwort braucht 8 bis 200 Zeichen."})
+        return _antwort(204, cookie=True)
+
+    async def _neu(self, request):
+        if (await request.json()).get("code") != self.code:
+            return _antwort(403, {"fehler": "Der Code stimmt nicht oder ist abgelaufen."})
+        return _antwort(204, cookie=True)
+
+    async def _lesen(self, _):
+        return web.json_response({"einstellungen": self.einstellungen, "geheimnisse": self.geheimnisse})
+
+    async def _speichern(self, request):
+        teil = await request.json()
+        try:
+            einst.pruefe(teil)
+        except ValueError as x:
+            return _antwort(400, {"fehler": str(x)})
+        self.einstellungen.update(copy.deepcopy(teil))
+        return web.json_response(self.einstellungen)
+
+    async def _geheimnis(self, request):
+        # wie einstellungen_api.geheimnis: 400 bei fremdem Namen, zu langem oder nicht druckbarem Wert
+        name = request.match_info["name"]
+        if name not in einst.GEHEIMNISSE or name in ("passwort_hash", "passwort_salz"):
+            return _antwort(400, {"fehler": "Dieses Geheimnis gibt es nicht."})
+        wert = (await request.json()).get("wert")
+        wert = wert.strip() if isinstance(wert, str) else None
+        if wert is None or len(wert) > WERT_MAX or not wert.isprintable():
+            return _antwort(400, {"fehler": f"Bitte einen Text mit höchstens {WERT_MAX} Zeichen eingeben."})
+        self.geheimnisse[name] = "gesetzt"
+        return _antwort(204)
+
+    async def _orte(self, request):
+        if self.ortssuche_fehler:
+            return _antwort(503, {"fehler": "Die Ortssuche geht gerade nicht. Bitte später noch einmal versuchen."})
+        q = request.query.get("q", "").lower()
+        return web.json_response([o for o in ORTE if q in o["name"].lower()])
+
+    async def _status(self, _):
+        return web.json_response(STATUS)
+
+    def app(self) -> web.Application:
+        app = web.Application(middlewares=[self._schutz])
+        app.router.add_get("/einstellungen", self._seite)
+        app.router.add_get(r"/{name:einstellungen\.(?:css|js|webmanifest)}", self._datei)
+        app.router.add_post("/api/anmelden", self._anmelden)
+        app.router.add_post("/api/passwort-setzen", self._setzen)
+        app.router.add_post("/api/passwort-neu", self._neu)
+        app.router.add_get("/api/einstellungen", self._lesen)
+        app.router.add_post("/api/einstellungen", self._speichern)
+        app.router.add_post("/api/geheimnis/{name}", self._geheimnis)
+        app.router.add_get("/api/ortssuche", self._orte)
+        app.router.add_get("/api/status", self._status)
+        return app
+
+
+@pytest.fixture(scope="module")
+def testseite():
+    seite = Probeseite()
+    loop = asyncio.new_event_loop()
+    faden = threading.Thread(target=loop.run_forever, daemon=True)
+    faden.start()
+    runner = web.AppRunner(seite.app())
+
+    async def start():
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        return runner.addresses[0][1]
+
+    seite.basis = f"http://127.0.0.1:{asyncio.run_coroutine_threadsafe(start(), loop).result(10)}"
+    yield seite
+    asyncio.run_coroutine_threadsafe(runner.cleanup(), loop).result(10)
+    loop.call_soon_threadsafe(loop.stop)
+    faden.join(5)
+    loop.close()
+
+
+@pytest.fixture(scope="module")
+def chromium():
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        yield browser
+        browser.close()
+
+
+def _neue_seite(chromium, testseite, request, tmp_path, angemeldet):
+    testseite.reset()
+    kontext = chromium.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True)
+    if angemeldet:
+        kontext.add_cookies([{"name": "sitzung", "value": COOKIE, "url": testseite.basis}])
+    page = kontext.new_page()
+    page.js_fehler, page.urls = [], []
+    page.on("pageerror", lambda e: page.js_fehler.append(str(e)))
+    # 403 beim ersten Abruf vor der Anmeldung ist erwartet und kein Fehler der Seite
+    page.on("console", lambda m: m.type == "error" and "403" not in m.text and page.js_fehler.append(m.text))
+    page.on("request", lambda r: page.urls.append(r.url))
+    vorher = request.session.testsfailed
+    yield page
+    if request.session.testsfailed > vorher:
+        bild = tmp_path / "fehlschlag.png"
+        page.screenshot(path=str(bild))
+        print(f"Screenshot: {bild}")
+    kontext.close()
+
+
+@pytest.fixture
+def seite(chromium, testseite, request, tmp_path):
+    """Angemeldet."""
+    yield from _neue_seite(chromium, testseite, request, tmp_path, True)
+
+
+@pytest.fixture
+def abgemeldet(chromium, testseite, request, tmp_path):
+    yield from _neue_seite(chromium, testseite, request, tmp_path, False)
+
+
+def oeffne(page, testseite, name=None):
+    page.goto(testseite.basis + "/einstellungen" + (f"#/{name}" if name else ""))
+    page.wait_for_selector(f'section[data-seite="{name}"]' if name else "nav.menue")
+
+
+def posts(testseite, pfad):
+    return [b for m, p, b in testseite.aufrufe if m == "POST" and p == pfad]
+
+
+def gespeichert(page):
+    page.wait_for_selector("[role=status]:has-text('Gespeichert')")
+
+
+# --- Anmeldung -----------------------------------------------------------------------
+def test_anmelden_falsch_und_richtig(abgemeldet, testseite):
+    page = abgemeldet
+    page.goto(testseite.basis + "/einstellungen")
+    page.get_by_label("Passwort", exact=True).fill("falsch-falsch")
+    page.get_by_role("button", name="Anmelden").click()
+    page.wait_for_function("document.querySelector('#login-fehler').textContent.trim() !== ''")
+    assert page.locator("#login-fehler").inner_text() == "Falsches Passwort."
+    page.get_by_label("Passwort", exact=True).fill(PASSWORT)
+    page.get_by_role("button", name="Anmelden").click()
+    page.wait_for_selector("nav.menue")
+    assert page.locator("nav.menue a").count() == len(SEITEN)
+
+
+def test_ersteinrichtung_zeigt_servertext(abgemeldet, testseite):
+    page = abgemeldet
+    page.goto(testseite.basis + "/einstellungen")
+    page.get_by_text("Zum ersten Mal hier?").click()
+    testseite.setzen_verboten = True
+    page.get_by_label("Neues Passwort", exact=True).fill(PASSWORT)
+    page.get_by_role("button", name="Passwort festlegen").click()
+    page.wait_for_selector("#login-fehler:has-text('QR-Code')")
+    testseite.setzen_verboten = False
+    page.get_by_label("Neues Passwort", exact=True).fill("kurz")
+    page.get_by_role("button", name="Passwort festlegen").click()
+    page.wait_for_selector("#login-fehler:has-text('8 bis 200 Zeichen')")
+    page.get_by_label("Neues Passwort", exact=True).fill(PASSWORT)
+    page.get_by_role("button", name="Passwort festlegen").click()
+    page.wait_for_selector("nav.menue")
+
+
+def test_einmal_code_setzt_neues_passwort(abgemeldet, testseite):
+    page = abgemeldet
+    page.goto(testseite.basis + "/einstellungen")
+    page.get_by_text("Passwort vergessen?").click()
+    page.get_by_label("Code vom Bildschirm").fill("000000")
+    page.get_by_label("Neues Passwort nach Code").fill(PASSWORT)
+    page.get_by_role("button", name="Neues Passwort speichern").click()
+    page.wait_for_selector("#login-fehler:has-text('Code')")
+    page.get_by_label("Code vom Bildschirm").fill("482913")
+    page.get_by_role("button", name="Neues Passwort speichern").click()
+    page.wait_for_selector("nav.menue")
+    assert posts(testseite, "/api/passwort-neu")[-1] == {"code": "482913", "passwort": PASSWORT}
+
+
+def test_kein_zugriff_ausserhalb_heimnetz_zeigt_text(abgemeldet, testseite):
+    page = abgemeldet
+    page.route("**/api/einstellungen", lambda r: r.fulfill(
+        status=403, content_type="application/json", body=json.dumps({"fehler": "Nur im Heimnetz erreichbar."})))
+    page.goto(testseite.basis + "/einstellungen")
+    page.wait_for_selector("#login-fehler:has-text('Nur im Heimnetz erreichbar.')")
+
+
+# --- Handy: Layout, Bedienbarkeit ----------------------------------------------------
+JS_ZU_KLEIN = """() => [...document.querySelectorAll('button, input, select, textarea, a.menuepunkt, summary')]
+  .filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')
+  .map(e => [e.tagName + (e.id ? '#' + e.id : '') + ' ' + (e.textContent || e.name || e.type).trim().slice(0, 20),
+             Math.round(e.getBoundingClientRect().height)])
+  .filter(([, h]) => h < 44)"""
+
+
+def test_menue_gross_genug(seite, testseite):
+    oeffne(seite, testseite)
+    assert seite.evaluate(JS_ZU_KLEIN) == []
+
+
+@pytest.mark.parametrize("name", SEITEN)
+def test_handy_kein_waagrechtes_scrollen_und_grosse_ziele(seite, testseite, name):
+    oeffne(seite, testseite, name)
+    seite.wait_for_timeout(200)
+    breite = seite.evaluate("() => [document.scrollingElement.scrollWidth, innerWidth]")
+    assert breite[0] <= breite[1], breite
+    assert seite.evaluate(JS_ZU_KLEIN) == []
+    assert seite.js_fehler == []
+
+
+def test_nur_die_vier_dateien_und_keine_fremden_adressen(seite, testseite):
+    oeffne(seite, testseite)
+    for n in SEITEN:
+        seite.goto(testseite.basis + f"/einstellungen#/{n}")
+        seite.wait_for_selector(f'section[data-seite="{n}"]')
+    seite.wait_for_timeout(200)
+    for u in seite.urls:
+        t = urlsplit(u)
+        assert u.startswith(testseite.basis), u
+        assert t.path in ERLAUBTE_DATEIEN or t.path.startswith("/api/"), u
+    assert seite.js_fehler == []
+
+
+def test_alle_felder_haben_beschriftung(seite, testseite):
+    js = """() => [...document.querySelectorAll('input, select')].filter(e => e.type !== 'hidden')
+      .filter(e => !(e.labels && e.labels.length) && !e.getAttribute('aria-label')).map(e => e.outerHTML.slice(0, 80))"""
+    for n in SEITEN:
+        oeffne(seite, testseite, n)
+        seite.wait_for_timeout(150)
+        assert seite.evaluate(js) == [], n
+
+
+def test_manifest_verlinkt_und_gueltig(seite, testseite):
+    oeffne(seite, testseite)
+    href = seite.locator('link[rel="manifest"]').get_attribute("href")
+    m = json.loads(seite.request.get(testseite.basis + "/" + href.lstrip("/")).text())
+    assert m["start_url"] == "/einstellungen" and m["display"] == "standalone" and m["name"]
+    assert seite.locator('meta[name="viewport"]').count() == 1
+
+
+# --- Speichern -----------------------------------------------------------------------
+def test_speichern_schickt_nur_das_geaenderte(seite, testseite):
+    oeffne(seite, testseite, "wege")
+    seite.get_by_label("Minuten zu Fuß bis zum Bahnsteig").fill("8")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"fussweg_min": 8}]
+    assert testseite.einstellungen["fussweg_min"] == 8
+    assert seite.get_by_label("Minuten zu Fuß bis zum Bahnsteig").input_value() == "8"
+
+
+def test_nichts_geaendert_schickt_nichts(seite, testseite):
+    oeffne(seite, testseite, "wege")
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector("[role=status]:has-text('Nichts geändert')")
+    assert posts(testseite, "/api/einstellungen") == []
+
+
+def test_fehler_400_steht_am_feld(seite, testseite):
+    oeffne(seite, testseite, "wege")
+    feld = seite.get_by_label("Minuten zu Fuß bis zum Bahnsteig")
+    feld.fill("-1")
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector('[data-feld="fussweg_min"] .fehler:has-text("ganze Zahl")')
+    assert feld.get_attribute("aria-invalid") == "true"
+    assert seite.locator('[data-feld="fussweg_min"] .fehler').get_attribute("role") == "alert"
+    assert testseite.einstellungen["fussweg_min"] == 5
+    feld.fill("6")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert seite.locator('[data-feld="fussweg_min"] .fehler').inner_text() == ""
+
+
+def test_geheimnis_gesetzt_leer_und_nach_speichern_leer(seite, testseite):
+    oeffne(seite, testseite, "kalender")
+    assert seite.locator('[data-geheimnis-status="ics_1"]').inner_text() == "gesetzt"
+    assert seite.locator('input[data-geheimnis="ics_1"]').input_value() == ""
+    assert not seite.locator('input[data-geheimnis="ics_1"]').is_visible()
+    assert seite.locator('[data-geheimnis-status="ics_2"]').inner_text() == "leer"
+    eingabe = seite.locator('input[data-geheimnis="ics_2"]')
+    assert eingabe.get_attribute("type") == "password"
+    eingabe.fill("https://beispiel.invalid/test-token-123.ics")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/geheimnis/ics_2") == [{"wert": "https://beispiel.invalid/test-token-123.ics"}]
+    assert posts(testseite, "/api/einstellungen") == []
+    assert seite.locator('input[data-geheimnis="ics_2"]').input_value() == ""
+    assert seite.locator('[data-geheimnis-status="ics_2"]').inner_text() == "gesetzt"
+    assert "test-token-123" not in seite.content()
+    seite.locator('[data-ersetzen="ics_1"]').click()
+    assert seite.locator('input[data-geheimnis="ics_1"]').is_visible()
+
+
+def test_geheimnis_400_steht_am_feld_mit_aria(seite, testseite):
+    oeffne(seite, testseite, "kalender")
+    eingabe = seite.locator('input[data-geheimnis="ics_2"]')
+    fehler_id = eingabe.get_attribute("aria-describedby")
+    assert fehler_id and seite.locator(f'[data-feld="ics_2"] .fehler#{fehler_id}').count() == 1
+    eingabe.fill("x" * (WERT_MAX + 1))
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector(f'[data-feld="ics_2"] .fehler:has-text("höchstens {WERT_MAX}")')
+    assert eingabe.get_attribute("aria-invalid") == "true"
+    assert seite.locator(".seitenfehler").inner_text() == ""
+    assert testseite.geheimnisse["ics_2"] == "leer"
+
+
+def test_fehler_bei_umlaut_und_punkt_im_favoritennamen_steht_am_feld(seite, testseite):
+    schlecht = {"name": "Beispielstadt", "lat": "x", "lon": None, "stop_id": ""}
+    testseite.einstellungen["favoriten"]["Café"] = schlecht
+    testseite.einstellungen["favoriten"]["Dr. Müller"] = dict(schlecht)
+    oeffne(seite, testseite, "favoriten")
+    seite.get_by_role("button", name="Arbeit entfernen").click()
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector('[data-feld="favoriten"] .fehler:has-text("Zahl oder leer erwartet")')
+    assert seite.locator(".seitenfehler").inner_text() == ""
+
+
+# --- Verbindungen --------------------------------------------------------------------------
+@pytest.mark.parametrize("name,vorher", [("db_client_id", "leer"), ("db_api_key", "leer"), ("pi_schluessel", "gesetzt")])
+def test_verbindungen_geheimnisfelder(seite, testseite, name, vorher):
+    oeffne(seite, testseite, "verbindungen")
+    assert seite.locator(f'[data-geheimnis-status="{name}"]').inner_text() == vorher
+    assert seite.locator(f'[data-feld="{name}"] .hinweis').inner_text().strip() != ""
+    eingabe = seite.locator(f'input[data-geheimnis="{name}"]')
+    assert eingabe.get_attribute("type") == "password" and eingabe.input_value() == ""
+    if vorher == "gesetzt":
+        assert not eingabe.is_visible()
+        seite.locator(f'[data-ersetzen="{name}"]').click()
+    eingabe.fill(f"test-token-123-{name}")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, f"/api/geheimnis/{name}") == [{"wert": f"test-token-123-{name}"}]
+    assert posts(testseite, "/api/einstellungen") == []
+    assert seite.locator(f'[data-geheimnis-status="{name}"]').inner_text() == "gesetzt"
+    assert seite.locator(f'input[data-geheimnis="{name}"]').input_value() == ""
+    assert "test-token-123" not in seite.content()
+
+
+def test_verbindungen_quellen_schickt_nur_das_geaenderte(seite, testseite):
+    oeffne(seite, testseite, "verbindungen")
+    assert seite.get_by_label("Quelle für Zug-Abfahrten").input_value() == "openboards"
+    assert seite.get_by_label("Quelle für Bus-Abfahrten").input_value() == "transitous"
+    seite.get_by_label("Quelle für Bus-Abfahrten").select_option("openboards")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"abfahrten_quellen": {"zug": "openboards", "bus": "openboards"}}]
+
+
+def test_verbindungen_station_und_heimat(seite, testseite):
+    oeffne(seite, testseite, "verbindungen")
+    seite.get_by_label("Name der Station bei OpenBoards").fill("Beispielhausen Bahnhof")
+    seite.get_by_label("Heimatstation suchen").fill("Nord")
+    seite.get_by_role("button", name="Suchen").click()
+    seite.get_by_role("button", name="Beispielstadt Nord").click()
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"openboards_station": "Beispielhausen Bahnhof", "heimat": ORTE[1]}]
+
+
+def test_widgets_reihenfolge_pfeil_und_schalter(seite, testseite):
+    oeffne(seite, testseite, "anzeige")
+    seite.get_by_role("button", name="Kalender nach oben").click()
+    seite.get_by_role("switch", name="To-dos anzeigen").click()
+    seite.get_by_label("Größe von Uhr").select_option("mittel")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"widgets": [
+        {"art": "kalender", "an": True, "groesse": "mittel"},
+        {"art": "uhr", "an": True, "groesse": "mittel"},
+        {"art": "todos", "an": False, "groesse": "mittel"}]}]
+
+
+def test_kanaele_schalter_und_geraete(seite, testseite):
+    oeffne(seite, testseite, "warnungen")
+    seite.get_by_role("switch", name="Lampen", exact=True).click()
+    seite.get_by_label("Name des Lautsprechers").fill("Küche")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{
+        "kanaele": {"bildschirm": True, "handy": True, "lampen": False, "ansage": True},
+        "voice_monkey_geraete": {"lampen": "", "ansage": "Küche"}}]
+
+
+def test_linien_komma_liste(seite, testseite):
+    oeffne(seite, testseite, "linien")
+    assert seite.get_by_label("Linien").input_value() == "S9, 999"
+    seite.get_by_label("Linien").fill("S9, 999,  X1 ")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"linien": ["S9", "999", "X1"]}]
+
+
+def test_schlaf_zeiten_und_feiertage(seite, testseite):
+    oeffne(seite, testseite, "schlaf")
+    seite.get_by_label("Schlafen ab").fill("00:30")
+    seite.get_by_role("switch", name="Mariä Himmelfahrt (15. August) als Feiertag").click()
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"schlaf_ab": "00:30", "mariae_himmelfahrt": True}]
+
+
+def test_kalender_name_und_farbe(seite, testseite):
+    oeffne(seite, testseite, "kalender")
+    seite.get_by_label("Name von Kalender 2").fill("Familie")
+    seite.get_by_label("Farbe von Kalender 1").fill("#112233")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"kalender": [
+        {"name": "Kalender 1", "farbe": "#112233"}, {"name": "Familie", "farbe": "#d98a4a"}]}]
+
+
+def test_todos_projekt_und_token(seite, testseite):
+    oeffne(seite, testseite, "todos")
+    seite.get_by_label("Name der Aufgabenliste").fill("Wand")
+    seite.locator('input[data-geheimnis="todoist_token"]').fill("test-token-123")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"todoist_projekt": "Wand"}]
+    assert posts(testseite, "/api/geheimnis/todoist_token") == [{"wert": "test-token-123"}]
+
+
+# --- Ortssuche: feste Fahrten, Favoriten -----------------------------------------------
+def test_feste_fahrt_mit_ortssuche(seite, testseite):
+    oeffne(seite, testseite, "fahrten")
+    seite.get_by_role("button", name="Fahrt hinzufügen").click()
+    seite.get_by_label("Name der Fahrt").nth(1).fill("Sport")
+    seite.get_by_label("Ziel suchen").nth(1).fill("Nord")
+    seite.get_by_role("button", name="Suchen").nth(1).click()
+    seite.get_by_role("button", name="Beispielstadt Nord").click()
+    seite.get_by_role("button", name="Sa").nth(1).click()
+    seite.get_by_label("Uhrzeit der Fahrt").nth(1).fill("18:15")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    neu = posts(testseite, "/api/einstellungen")[0]["feste_fahrten"]
+    assert len(neu) == 2 and neu[0]["name"] == "Arbeit"
+    assert neu[1] == {"name": "Sport", "wochentage": [0, 1, 2, 3, 4, 5], "zeit": "18:15", "ankunft": False,
+                      "ziel": ORTE[1]}
+
+
+def test_feste_fahrt_ohne_ziel_wird_nicht_gesendet(seite, testseite):
+    oeffne(seite, testseite, "fahrten")
+    seite.get_by_role("button", name="Fahrt hinzufügen").click()
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector('[data-feld="feste_fahrten"] .fehler:has-text("Ziel")')
+    assert posts(testseite, "/api/einstellungen") == []
+
+
+def test_ortssuche_keine_treffer_und_fehlertext(seite, testseite):
+    oeffne(seite, testseite, "fahrten")
+    seite.get_by_label("Ziel suchen").first.fill("Nirgendwo")
+    seite.get_by_role("button", name="Suchen").first.click()
+    seite.wait_for_selector("text=Nichts gefunden")
+    testseite.ortssuche_fehler = True
+    seite.get_by_role("button", name="Suchen").first.click()
+    seite.wait_for_selector("text=Die Ortssuche geht gerade nicht")
+
+
+def test_favorit_hinzufuegen_und_entfernen(seite, testseite):
+    oeffne(seite, testseite, "favoriten")
+    seite.get_by_label("Ziel suchen").fill("Mitte")
+    seite.get_by_role("button", name="Suchen").click()
+    seite.get_by_role("button", name="Beispielstadt Mitte").click()
+    seite.wait_for_selector('[data-feld="favoriten"] .fehler:has-text("Name")')  # erst Name nötig
+    seite.get_by_label("Name des Favoriten").fill("Oma")
+    seite.get_by_role("button", name="Beispielstadt Mitte").click()
+    seite.get_by_role("button", name="Arbeit entfernen").click()
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"favoriten": {"Oma": ORTE[0]}}]
+
+
+# --- Status, Sicherung -----------------------------------------------------------------
+def test_status_zeigt_quellen_kontingente_bruecke(seite, testseite):
+    oeffne(seite, testseite, "status")
+    seite.wait_for_selector("text=Abfahrten")
+    text = seite.locator('section[data-seite="status"]').inner_text()
+    assert "Kalender" in text and "12 von 200" in text and "verbunden" in text.lower()
+    assert seite.locator('[data-ok="false"]').count() >= 1  # gestörte Quelle, nicht nur Farbe
+
+
+def test_sicherung_zeigt_letzte(seite, testseite):
+    oeffne(seite, testseite, "sicherung")
+    seite.wait_for_selector("[data-sicherung]")
+    assert "2027" in seite.locator("[data-sicherung]").inner_text()
