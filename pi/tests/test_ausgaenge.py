@@ -4,6 +4,7 @@ import logging
 from datetime import datetime
 
 import aiohttp
+import pytest
 
 from wandanzeige import ausgaenge
 from wandanzeige.kontingente import Kontingent, standard_kontingente
@@ -169,3 +170,75 @@ def test_token_mit_umbruch_gibt_false_ohne_ausnahme_und_ohne_geheimnis_im_log(fa
     fake_sitzung.antworte(VM, fehler=ValueError("Newline in header: Bearer " + TOKEN))
     assert asyncio.run(ausgaenge.voice_monkey(fake_sitzung, TOKEN + "\n", "x", standard_kontingente()["voice_monkey"], JETZT)) is False
     assert TOKEN not in _alle_log(caplog)
+
+
+# --- B2 (P55): Ausgangsname aus wlr-randr statt fest DSI-1 ---
+WLR_AUSGABE_DSI2 = (
+    "HDMI-A-1 \"Irgendein Monitor\"\n  Enabled: yes\n"
+    "DSI-2 \"Raspberry Pi Touch Display 2\"\n  Enabled: yes\n")
+
+
+@pytest.fixture(autouse=True)
+def _ausgang_zuruecksetzen(monkeypatch):
+    monkeypatch.setattr(ausgaenge, "_ausgang", None)  # Modul-Global: kein Test erbt einen Namen
+
+
+def test_ausgang_aus_ausgabe():
+    assert ausgaenge.ausgang_aus(WLR_AUSGABE_DSI2) == "DSI-2"
+    assert ausgaenge.ausgang_aus('Virtual-1 "QEMU"\n  Enabled: yes\n  Modes:\n    1024x768 px\n') == "Virtual-1"
+    assert ausgaenge.ausgang_aus('DSI-10 "x"\n') == "DSI-10"
+    assert ausgaenge.ausgang_aus("  Enabled: yes\n    Modes:\n") is None  # nur eingerückt: kein Treffer
+    assert ausgaenge.ausgang_aus("") is None
+    assert ausgaenge.ausgang_aus("DSI-2\r\n") == "DSI-2"
+    assert ausgaenge.bildschirm_befehl(False, "wlr-randr", "DSI-2") == ["wlr-randr", "--output", "DSI-2", "--off"]
+
+
+def test_ausgang_name_wird_einmal_ermittelt(monkeypatch):
+    aufrufe = []
+
+    async def falsche_ausgabe():
+        aufrufe.append(1)
+        return WLR_AUSGABE_DSI2
+    monkeypatch.setattr(ausgaenge, "_wlr_ausgabe", falsche_ausgabe)
+    assert asyncio.run(ausgaenge.ausgang_name()) == "DSI-2"
+    assert asyncio.run(ausgaenge.ausgang_name()) == "DSI-2"
+    assert len(aufrufe) == 1
+
+
+def test_ausgang_name_befehl_fehlt_gibt_rueckfall(monkeypatch):
+    async def fehlt():
+        return ""  # _wlr_ausgabe gibt bei fehlendem Befehl/Fehler leeren Text zurück
+    monkeypatch.setattr(ausgaenge, "_wlr_ausgabe", fehlt)
+    assert asyncio.run(ausgaenge.ausgang_name()) == "DSI-1"
+    assert ausgaenge._ausgang is None  # Rückfall wird nicht gemerkt
+
+
+def test_leere_liste_wird_nicht_gemerkt_spaeterer_name_greift(monkeypatch):
+    """Important 1: Compositor beim Dienststart noch nicht da -> DSI-1 darf nicht für immer haften."""
+    listen = ["", 'DSI-2 "Touch"\n  Enabled: yes\n']
+    argvs = []
+
+    class Proz:
+        returncode = 0
+
+        def __init__(self, ausgabe):
+            self._aus = ausgabe
+
+        async def communicate(self, stdin=None):
+            return self._aus.encode(), b""
+
+    async def falsch(*argv, **kw):
+        argvs.append(list(argv))
+        return Proz("" if "--output" in argv else listen.pop(0))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", falsch)
+    assert asyncio.run(ausgaenge.schalte_bildschirm(False, "wlr-randr")) is True
+    assert asyncio.run(ausgaenge.schalte_bildschirm(False, "wlr-randr")) is True
+    befehle = [a for a in argvs if "--output" in a]
+    assert befehle == [["wlr-randr", "--output", "DSI-1", "--off"], ["wlr-randr", "--output", "DSI-2", "--off"]]
+
+
+def test_wlr_ausgabe_ohne_befehl_ist_leer(monkeypatch):
+    async def kein_befehl(*a, **k):
+        raise FileNotFoundError
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", kein_befehl)
+    assert asyncio.run(ausgaenge._wlr_ausgabe()) == ""

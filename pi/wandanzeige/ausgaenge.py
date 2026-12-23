@@ -57,9 +57,38 @@ async def voice_monkey(sitzung, token, geraet, kontingent, jetzt) -> bool:
         json={"device": geraet})
 
 
-def bildschirm_befehl(an: bool, methode: str) -> list[str] | None:
+_ausgang: str | None = None  # einmal je Prozesslauf gemerkt
+
+
+def ausgang_aus(text: str) -> str | None:
+    """Erstes Wort der ersten DSI--Zeile (der Name hängt am Pi 5 vom Anschluss ab), sonst der ersten nicht eingerückten Zeile (z. B. Virtual-1 in der VM); sonst None."""
+    zeilen = [z for z in text.splitlines() if z.strip() and not z[0].isspace()]
+    for zeile in zeilen:
+        if zeile.startswith("DSI-"):
+            return zeile.split()[0]
+    return zeilen[0].split()[0] if zeilen else None
+
+
+async def _wlr_ausgabe() -> str:
+    try:
+        proz = await asyncio.create_subprocess_exec(
+            "wlr-randr", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        aus, _ = await asyncio.wait_for(proz.communicate(), timeout=10)
+    except (OSError, asyncio.TimeoutError):
+        return ""
+    return aus.decode("utf-8", "replace")
+
+
+async def ausgang_name() -> str:
+    global _ausgang
+    if _ausgang is None:
+        _ausgang = ausgang_aus(await _wlr_ausgabe())  # nur ein gefundener Name wird gemerkt
+    return _ausgang or "DSI-1"
+
+
+def bildschirm_befehl(an: bool, methode: str, ausgang: str = "DSI-1") -> list[str] | None:
     if methode == "wlr-randr":
-        return ["wlr-randr", "--output", "DSI-1", "--on" if an else "--off"]
+        return ["wlr-randr", "--output", ausgang, "--on" if an else "--off"]
     if methode == "bl_power":
         # das Muster wird in schalte_bildschirm ohne Shell aufgelöst, der Wert kommt über stdin
         return ["tee", "/sys/class/backlight/*/bl_power"]
@@ -70,7 +99,7 @@ async def schalte_bildschirm(an: bool, methode: str) -> bool:
     if methode not in ("wlr-randr", "bl_power", "schwarz"):
         log.warning("Bildschirm: unbekannte Methode %s", methode)
         return False
-    befehl = bildschirm_befehl(an, methode)
+    befehl = bildschirm_befehl(an, methode, await ausgang_name() if methode == "wlr-randr" else "DSI-1")
     if befehl is None:
         return True
     stdin = None

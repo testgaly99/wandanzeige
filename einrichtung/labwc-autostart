@@ -2,10 +2,21 @@
 # wandanzeige-eigen: von einrichten.sh verwaltet, wird bei Aenderung ohne Sicherung ersetzt.
 # Kiosk: Chromium zeigt die Anzeige; stuerzt er ab oder wird beendet, startet die Schleife ihn neu.
 # Die neueste Schleife gewinnt: sie beendet eine alte (PID-Datei) und laeuft, solange die Datei ihre PID enthaelt.
-# BROWSER und URL sind nur fuer Proben am PC ueberschreibbar.
+# BROWSER, URL und DREHUNG sind nur fuer Proben am PC ueberschreibbar.
 BROWSER="${KIOSK_BROWSER:-chromium}"
 URL="${KIOSK_URL:-http://127.0.0.1:8080/anzeige}"
 PIDDATEI="${XDG_RUNTIME_DIR:-/tmp}/wandanzeige-kiosk.pid"
+# Das Touch Display 2 ist von Haus aus hochkant, die Anzeige ist quer entworfen: Drehung beim Sitzungsstart (P54).
+# UNGEPRUEFT bis S3/G1: ob der Pi-Desktop die Drehung danach ueberschreibt (dann kanshi-Profil statt wlr-randr).
+# DREHUNG-ANFANG
+# Aenderung von Hand geht beim naechsten Einrichten verloren (einrichten.sh ersetzt die Datei); Zwischenloesung bis zur Einstellungsseite.
+DREHUNG="${DREHUNG:-90}"
+# Ausgangsname haengt am Pi 5 vom DSI-Anschluss ab (P55): erste DSI--Zeile, sonst erste nicht eingerueckte Zeile (VM), sonst DSI-1.
+LISTE="$(timeout 5 wlr-randr 2>/dev/null | tr -d '\r')"
+AUSGANG="$(printf '%s\n' "$LISTE" | grep -m1 '^DSI-' | cut -d' ' -f1)"
+[ -n "$AUSGANG" ] || AUSGANG="$(printf '%s\n' "$LISTE" | grep -m1 '^[^[:space:]]' | cut -d' ' -f1)"
+timeout 5 wlr-randr --output "${AUSGANG:-DSI-1}" --transform "$DREHUNG" 2>/dev/null || true
+# DREHUNG-ENDE
 (
   ICH="$(sh -c 'echo $PPID')"   # PID dieser Subshell ($$ waere die des Elternprozesses)
   ALT="$(cat "$PIDDATEI" 2>/dev/null)"
