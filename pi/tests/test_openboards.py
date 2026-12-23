@@ -129,3 +129,16 @@ def test_kaputter_eintrag_wird_uebersprungen_und_geloggt(lade_fixture, caplog):
         a = parse_abfahrten(antwort)
     assert [x.fahrt_id for x in a] == ["syn-1", "syn-2", "syn-3"]
     assert "unbrauchbarer Eintrag" in caplog.text
+
+
+def test_anfrage_ist_genau_das_was_hole_abfahrten_sendet(fake_sitzung, lade_fixture):
+    kopf, body = openboards.anfrage(ZUGANG, "000000", JETZT)
+    assert kopf == {"DB-Client-ID": "test-id-123", "DB-Api-Key": "test-key-456",
+                    "Accept": "application/vnd.de.db.ris+json", "User-Agent": f"wandanzeige/{openboards.VERSION}"}
+    assert body == {"stopPlaceOrStation": {"evaNumbers": ["000000"]},
+                    "timeWindow": {"timeStart": "2027-03-01T06:00:00+00:00", "timeEnd": "2027-03-01T08:00:00+00:00"},
+                    "maxEntriesPerTransportType": 50}
+    fake_sitzung.antworte(openboards.URL, json=lade_fixture("openboards/syn_normal.json"))
+    _hole(fake_sitzung)
+    (aufruf,) = fake_sitzung.aufrufe
+    assert aufruf["body"] == body and all(aufruf["kopfzeilen"][k] == v for k, v in kopf.items())

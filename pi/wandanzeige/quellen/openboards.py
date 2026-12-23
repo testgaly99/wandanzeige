@@ -54,7 +54,8 @@ def parse_abfahrten(antwort: dict) -> list[Abfahrt]:
     return aus
 
 
-async def hole_abfahrten(sitzung, zugang: dict, station: str, jetzt) -> list[Abfahrt]:
+def anfrage(zugang: dict, station: str, jetzt) -> tuple[dict, dict]:
+    """Kopfzeilen und Body der Abfrage; auch das Probe-Skript nutzt sie."""
     kopf = {"DB-Client-ID": zugang["db_client_id"], "DB-Api-Key": zugang["db_api_key"],
             "Accept": "application/vnd.de.db.ris+json",
             "User-Agent": f"wandanzeige/{VERSION}"}
@@ -63,6 +64,11 @@ async def hole_abfahrten(sitzung, zugang: dict, station: str, jetzt) -> list[Abf
             "timeWindow": {"timeStart": start.isoformat(),
                            "timeEnd": (start + timedelta(hours=ZEITRAUM_H)).isoformat()},
             "maxEntriesPerTransportType": MAX_EINTRAEGE}
+    return kopf, body
+
+
+async def hole_abfahrten(sitzung, zugang: dict, station: str, jetzt) -> list[Abfahrt]:
+    kopf, body = anfrage(zugang, station, jetzt)
     try:
         async with sitzung.post(URL, headers=kopf, json=body, timeout=aiohttp.ClientTimeout(total=10)) as r:
             r.raise_for_status()
