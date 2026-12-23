@@ -52,12 +52,13 @@ async function sha256Hex(text) {
  *          wurzeln: string[], skillId: string,
  *          ablage?: {lies: (k: string) => Promise<object|undefined>, merke: (k: string, w: object) => Promise<void>}}} teile
  *        rohtext = Body genau wie empfangen; wurzeln = PEM-Texte; ablage = dauerhafter Speicher (Durable Object)
- * @returns {Promise<{ok: boolean, grund?: string}>}
+ * @returns {Promise<{ok: boolean, grund?: string, kette?: "isolate"|"ablage"|"voll"}>}
+ *          kette (nur bei ok): woher die geprüfte Kette kam, Merker im Isolate, Speicher des Durable Objects oder volle Prüfung
  */
 export async function pruefeAlexaAnfrage(teile) {
   try {
-    const grund = await findeFehler(teile);
-    return grund ? { ok: false, grund } : { ok: true };
+    const r = await findeFehler(teile);
+    return typeof r === "string" ? { ok: false, grund: r } : { ok: true, kette: r.kette };
   } catch {
     return { ok: false, grund: "Prüfung fehlgeschlagen" };
   }
@@ -117,8 +118,14 @@ async function findeFehler({ kopfzeilen, rohtext, jetzt, holeKette, wurzeln, ski
   // Schlüssel: genauer Ketten-Text plus Wurzelmenge, nie die URL allein (Doku: „resilient to different URLs
   // with different content“). JSON trennt die Teile eindeutig.
   const schluessel = await sha256Hex(JSON.stringify([pem, wurzeln]));
-  let kette = kettenCache.get(schluessel) ?? (await ausAblage(ablage, schluessel));
+  let herkunft = "isolate";
+  let kette = kettenCache.get(schluessel);
   if (!kette) {
+    herkunft = "ablage";
+    kette = await ausAblage(ablage, schluessel);
+  }
+  if (!kette) {
+    herkunft = "voll";
     const ergebnis = await pruefeKette(pem, wurzeln, ms);
     if (typeof ergebnis === "string") return ergebnis;
     kette = ergebnis.kette;
@@ -131,7 +138,7 @@ async function findeFehler({ kopfzeilen, rohtext, jetzt, holeKette, wurzeln, ski
 
   try {
     const bytes = Uint8Array.from(atob(signatur), (c) => c.charCodeAt(0));
-    if (await crypto.subtle.verify(RSA_SHA256, kette.schluessel, bytes, new TextEncoder().encode(rohtext))) return null;
+    if (await crypto.subtle.verify(RSA_SHA256, kette.schluessel, bytes, new TextEncoder().encode(rohtext))) return { kette: herkunft };
   } catch {
     // kaputtes Base64
   }

@@ -55,7 +55,7 @@ async function alexa(request, env) {
   const name = befehl.intent ?? befehl.anfrage_typ;
   if (befehl.anfrage_typ !== "LaunchRequest" && befehl.anfrage_typ !== "IntentRequest") {
     // SessionEndedRequest (und Unbekanntes): nicht an den Pi; laut Doku keine Antwort mit Sprachausgabe.
-    protokolliere(name, "ok", start);
+    protokolliere(name, "ok", start, pruefung.kette);
     return Response.json({ version: "1.0", response: {} });
   }
   let ergebnis;
@@ -64,12 +64,13 @@ async function alexa(request, env) {
   } catch {
     ergebnis = { ok: false, grund: "fehler" };
   }
-  protokolliere(name, ergebnis.ok ? "ok" : ergebnis.grund, start);
+  protokolliere(name, ergebnis.ok ? "ok" : ergebnis.grund, start, pruefung.kette);
   if (ergebnis.ok) return Response.json(baueAntwort(ergebnis.antwort.sprache, { ende: ergebnis.antwort.ende }));
   return Response.json(baueAntwort(ergebnis.grund === "zeit" ? ZU_LANGSAM : KEIN_PI, { ende: true }));
 }
 
 // Datenschutz: nur Intent-Name, Ergebnis und Dauer; nie userId, deviceId, requestId oder Slot-Werte.
-function protokolliere(intent, ergebnis, start) {
-  console.log(JSON.stringify({ intent, ergebnis, dauer_ms: Date.now() - start }));
+// `kette` (isolate, ablage, voll) nur bei gültiger Prüfung: woher die geprüfte Kette kam (Ruling A3.2-R1).
+function protokolliere(intent, ergebnis, start, kette) {
+  console.log(JSON.stringify({ intent, ergebnis, dauer_ms: Date.now() - start, ...(kette && { kette }) }));
 }

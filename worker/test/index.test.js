@@ -23,6 +23,7 @@ registerHooks({
 const worker = (await import("../src/index.js")).default;
 const { PostfachKern } = await import("../src/postfach.js");
 const { baueAntwort } = await import("../src/alexa.js");
+const { kettenCache } = await import("../src/signatur.js");
 const { erzeugeTestCa } = await import("./testca.mjs");
 
 const SKILL = "amzn1.ask.skill.test-123";
@@ -245,8 +246,10 @@ test("Log: nur Intent, Ergebnis und Dauer; keine userId, deviceId, requestId und
   });
   const eintraege = zeilen.map((z) => JSON.parse(z));
   for (const e of eintraege) {
-    assert.deepEqual(Object.keys(e), ["intent", "ergebnis", "dauer_ms"]);
+    // `kette` (Herkunft der Prüfung) steht nur bei Anfragen mit gültiger Prüfung im Log, sonst nichts dazu
+    assert.deepEqual(Object.keys(e), e.intent === "-" ? ["intent", "ergebnis", "dauer_ms"] : ["intent", "ergebnis", "dauer_ms", "kette"]);
     assert.ok(Number.isInteger(e.dauer_ms) && e.dauer_ms >= 0);
+    if (e.intent !== "-") assert.ok(["voll", "isolate", "ablage"].includes(e.kette), e.kette);
   }
   assert.deepEqual(eintraege.map((e) => [e.intent, e.ergebnis]), [
     ["RouteFrage", "ok"],
@@ -258,6 +261,20 @@ test("Log: nur Intent, Ergebnis und Dauer; keine userId, deviceId, requestId und
   for (const g of ["syn-nutzer-geheim", "syn-geraet-geheim", "syn-sitzung-geheim", "amzn1.echo-api.request", "Testdorf", "13:00", "12:09"]) {
     assert.ok(!alles.includes(g), g);
   }
+});
+
+test("Log: kette nennt voll, isolate und ablage, je nachdem woher die geprüfte Kette kam", async () => {
+  const mit = await erzeugeTestCa();
+  const env = fakeEnv({ TEST_WURZEL_PEM: mit.wurzelPem, TEST_KETTE_PEM: mit.blattPem });
+  const quelle = async () => {
+    const { zeilen } = await mitLog(async () => worker.fetch(await alexaAnfrage(intent("Ausblenden"), { mit }), env));
+    return JSON.parse(zeilen[0]).kette;
+  };
+  kettenCache.clear();
+  assert.equal(await quelle(), "voll");
+  assert.equal(await quelle(), "isolate");
+  kettenCache.clear(); // frisches Isolate: die Ablage des fakeEnv hält die Prüfung noch
+  assert.equal(await quelle(), "ablage");
 });
 
 // Zeitgrenze: wirft der Worker im Server, käme sonst nie eine Antwort, und der Test hinge bis zum Fetch-Timeout.

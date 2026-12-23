@@ -57,7 +57,25 @@ async function pruefe({
 const abgelehnt = (r) => [r.ok, r.grund];
 
 test("gültige Anfrage wird akzeptiert und die Kette von der geprüften URL geholt", async () => {
-  assert.deepEqual(await pruefe(), { ok: true, geholt: [URL_OK] });
+  const r = await pruefe();
+  assert.deepEqual([r.ok, r.geholt], [true, [URL_OK]]);
+});
+
+test("kette meldet die Herkunft der Prüfung: voll, isolate oder ablage; abgelehnte Anfragen melden keine", async () => {
+  const mit = await erzeugeTestCa();
+  const ablage = fakeAblage();
+  const quelle = async (args) => (await pruefe({ mit, ablage, ...args })).kette;
+  kettenCache.clear();
+  assert.equal(await quelle(), "voll", "weder Merker noch Ablage");
+  assert.equal(await quelle(), "isolate", "Merker im Isolate");
+  kettenCache.clear(); // wie ein frisches Isolate, die Ablage ist gefüllt
+  assert.equal(await quelle(), "ablage", "aus dem Speicher des Durable Objects gelesen");
+  assert.equal(await quelle(), "isolate", "danach steht sie wieder im Merker");
+  kettenCache.clear();
+  const kaputt = { async lies() { throw new Error("weg"); }, async merke() {} };
+  assert.equal(await quelle({ ablage: kaputt }), "voll", "Lesefehler fällt still auf die volle Prüfung zurück");
+  const falsch = await pruefe({ mit, ablage, signatur: "%%%" });
+  assert.deepEqual([falsch.ok, falsch.kette], [false, undefined]);
 });
 
 // Doku: "The following are examples of correctly formatted URLs:"
@@ -88,7 +106,8 @@ const UNGUELTIGE_URLS = [
 
 test("URL-Tabelle aus der Doku: gültige Ketten-URLs werden normalisiert abgerufen", async () => {
   for (const url of GUELTIGE_URLS) {
-    assert.deepEqual(await pruefe({ url }), { ok: true, geholt: [URL_OK] }, url);
+    const r = await pruefe({ url });
+    assert.deepEqual([r.ok, r.geholt], [true, [URL_OK]], url);
   }
 });
 
@@ -250,7 +269,7 @@ test("zweiter Aufruf mit derselben Kette parst kein x509, Signatur und Zeitstemp
   assert.equal(erst.ergebnis.ok, true);
   assert.ok(erst.decode > 0 && erst.bauen === 1, "erster Aufruf prüft voll");
   const zweit = await zaehleX509(() => pruefe({ mit }));
-  assert.deepEqual(zweit, { decode: 0, bauen: 0, ergebnis: { ok: true, geholt: [URL_OK] } });
+  assert.deepEqual(zweit, { decode: 0, bauen: 0, ergebnis: { ok: true, kette: "isolate", geholt: [URL_OK] } });
   const fremd = await (await erzeugeTestCa()).signiere(anfrage());
   const falsch = await zaehleX509(() => pruefe({ mit, signatur: fremd }));
   assert.deepEqual([falsch.decode, ...abgelehnt(falsch.ergebnis)], [0, false, "Signatur falsch"]);
