@@ -45,6 +45,10 @@ def _lauf(intent, kern, slots=None, typ="IntentRequest"):
     return asyncio.run(befehle.verarbeite(b, kern, JETZT))
 
 
+def _letzte_route(kern):
+    return [a for n, a in kern.aufrufe if n == "frage_route"][-1]
+
+
 def _namen(kern):
     return [n for n, _ in kern.aufrufe]
 
@@ -77,17 +81,17 @@ def test_route_zeit_datum_richtung_zeitbezug():
 def test_route_zeit_ohne_datum_ist_heute_oder_morgen():
     k = _kern(ortssuche=[MITTE], frage_route=(None, None))
     _lauf("RouteFrage", k, {"ziel": "x", "zeit": "13:00"})
-    assert k.aufrufe[-1][1]["zeit"] == datetime(2027, 3, 1, 13, 0, tzinfo=BERLIN)
+    assert _letzte_route(k)["zeit"] == datetime(2027, 3, 1, 13, 0, tzinfo=BERLIN)
     _lauf("RouteFrage", k, {"ziel": "x", "zeit": "09:00"})  # schon vorbei: morgen
-    assert k.aufrufe[-1][1]["zeit"] == datetime(2027, 3, 2, 9, 0, tzinfo=BERLIN)
+    assert _letzte_route(k)["zeit"] == datetime(2027, 3, 2, 9, 0, tzinfo=BERLIN)
 
 
 def test_route_ohne_prognose_fragt_und_ja_warnt():
-    k = _kern(ortssuche=[MITTE], frage_route=(_verb(_t(12, 17), echtzeit=False), None), warne_fuer=True)
+    k = _kern(ortssuche=[MITTE], frage_route=(_verb(_t(12, 17), echtzeit=False), None), starte_route=True)
     a = _lauf("RouteFrage", k, {"ziel": "Musterhausen"})
     assert a["sprache"].endswith("Noch keine Prognose. Soll ich dich warnen?")
     a = _lauf("AMAZON.YesIntent", k)
-    assert k.aufrufe[-1] == ("warne_fuer", {"linie": "S9", "zeit": time(12, 17), "jetzt": JETZT})
+    assert k.aufrufe[-1] == ("starte_route", {"jetzt": JETZT}) and "warne_fuer" not in _namen(k)
     assert "warne" in a["sprache"].lower()
 
 
@@ -160,13 +164,13 @@ def test_route_beenden():
 
 def test_zuege_zeigen_filter_nur_diesmal():
     abf = Abfahrt("999", "Testdorf", "bus", _t(12, 20), _t(12, 20), Status.PUENKTLICH, None, "syn_b")
-    k = _kern(zeige_abfahrten=[abf])
+    k = _kern(zeige_abfahrten=[abf], status=_status(("openboards", True, JETZT.astimezone(UTC).isoformat())))
     a = _lauf("ZuegeZeigen", k, {"filter": "nur Bus 999"})
     assert k.aufrufe[0] == ("zeige_abfahrten", {"filter": "nur Bus 999", "jetzt": JETZT})
     assert a["sprache"].startswith("Nur Bus 999: ") and "999 nach Testdorf um 12:20" in a["sprache"]
     assert "speichere_einstellungen" not in _namen(k)
     _lauf("ZuegeZeigen", k)  # ohne Filter: kein Rest vom letzten Mal
-    assert k.aufrufe[-1][1]["filter"] is None
+    assert [x for x in k.aufrufe if x[0] == "zeige_abfahrten"][-1][1]["filter"] is None
 
 
 def test_ausblenden():
@@ -213,7 +217,7 @@ def test_launch_ruft_geweckt_ohne_sprache():
     k = _kern()
     a = _lauf(None, k, typ="LaunchRequest")
     assert k.aufrufe == [("geweckt", {"jetzt": JETZT})]
-    assert a["sprache"] == "" and a["ende"] is False
+    assert a["sprache"] == ""
 
 
 def test_session_ende_und_stop_und_fallback():
@@ -232,7 +236,7 @@ def test_modell_ist_json_und_jeder_intent_hat_zweig():
     erwartet = {"ZuegeZeigen", "Ausblenden", "RouteFrage", "RouteStarten", "RouteBeenden", "Warnung",
                 "FavoritSpeichern", "FavoritStarten", "Pause", "BildschirmAn", "EinstellungenZeigen",
                 "PasswortZuruecksetzen", "Auswahl", "AMAZON.YesIntent", "AMAZON.NoIntent", "AMAZON.HelpIntent",
-                "AMAZON.StopIntent", "AMAZON.CancelIntent", "AMAZON.FallbackIntent"}
+                "AMAZON.StopIntent", "AMAZON.CancelIntent", "AMAZON.FallbackIntent", "PauseBeenden"}
     assert erwartet <= namen
     assert namen - set(befehle.ZWEIGE) == set(), "Intent ohne Zweig in befehle.py"
     typen = {t["name"] for t in m["types"]}
@@ -289,9 +293,9 @@ def test_unlesbare_zeit_oder_datum_fragt_nach():
 def test_ankunft_ueber_kanonwert_an():
     k = _kern(ortssuche=[MITTE], frage_route=(None, None))
     _lauf("RouteFrage", k, {"ziel": "x", "zeit": "13:00", "zeitbezug": befehle.ANKUNFT})
-    assert k.aufrufe[-1][1]["ankunft"] is True
+    assert _letzte_route(k)["ankunft"] is True
     _lauf("RouteFrage", k, {"ziel": "x", "zeit": "13:00"})
-    assert k.aufrufe[-1][1]["ankunft"] is False
+    assert _letzte_route(k)["ankunft"] is False
 
 
 def _lauf_um(intent, kern, minuten, slots=None):
@@ -312,15 +316,15 @@ def test_auswahl_verfaellt_nach_10_minuten():
 
 
 def test_warnfrage_verfaellt_nach_10_minuten():
-    r = {"ortssuche": [MITTE], "frage_route": (_verb(_t(12, 17), echtzeit=False), None), "warne_fuer": True}
+    r = {"ortssuche": [MITTE], "frage_route": (_verb(_t(12, 17), echtzeit=False), None), "starte_route": True}
     k = _kern(**r)
     _lauf("RouteFrage", k, {"ziel": "x"})
     a = _lauf_um("AMAZON.YesIntent", k, 11)
-    assert "warne_fuer" not in _namen(k) and "keine Frage" in a["sprache"]
+    assert "starte_route" not in _namen(k) and "keine Frage" in a["sprache"]
     k = _kern(**r)
     _lauf("RouteFrage", k, {"ziel": "x"})
     _lauf_um("AMAZON.YesIntent", k, 9)
-    assert "warne_fuer" in _namen(k)
+    assert "starte_route" in _namen(k)
 
 
 def test_verfall_ueber_utc_in_der_zeitumstellung():
@@ -342,3 +346,231 @@ def test_hilfe_ohne_ortsnamen_und_fehlende_favoritennamen():
     assert "heißen" in _lauf("FavoritSpeichern", k)["sprache"]
     assert "Welchen Favoriten" in _lauf("FavoritStarten", k)["sprache"]
     assert k.aufrufe == []
+
+
+# --- A4.4: Korrekturen (I3, I8, I9, F1, F2, M4, M5) ----------------------------------
+def _echt(tmp_path, *itins, geocode=None, **kw):
+    """Echter Kern mit FakeSitzung (statt FakeKern): ein Ziel, optional Verbindungen."""
+    from test_kern import GEOCODE, PLAN, Aufbau, plan_antwort
+    a = Aufbau(tmp_path, **kw)
+    a.sitz.antworte(GEOCODE, **(geocode or dict(json=[{"type": "STOP", "name": "Musterhausen Nord", "id": "syn_stop_n",
+                                                      "lat": 50.1, "lon": 10.1, "areas": []}])))
+    if itins:
+        a.sitz.antworte(PLAN, json=plan_antwort(*itins))
+    return a
+
+
+def _echt_lauf(intent, a, slots=None, jetzt=None):
+    b = {"typ": "befehl", "id": "syn_1", "anfrage_typ": "IntentRequest", "intent": intent, "slots": slots or {}}
+    return asyncio.run(befehle.verarbeite(b, a.kern, jetzt or datetime(2027, 3, 1, 11, 30, tzinfo=BERLIN)))
+
+
+def test_ja_auf_warnfrage_startet_die_route_mit_plan_a(tmp_path):  # I3
+    from test_kern import itin
+    a = _echt(tmp_path, itin("12:17", echt=False))
+    s = _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"})["sprache"]
+    assert s.endswith("Soll ich dich warnen?")
+    antwort = _echt_lauf("AMAZON.YesIntent", a)["sprache"]
+    assert [f.art for f in a.kern.fahrten] == ["route"] and "warne" in antwort.lower()
+    assert "nicht" not in antwort
+
+
+def test_ja_ohne_route_im_kern_sagt_es(tmp_path):  # I3: Merker da, Route aber weg
+    k = _kern(ortssuche=[MITTE], frage_route=(_verb(_t(12, 17), echtzeit=False), None), starte_route=False)
+    _lauf("RouteFrage", k, {"ziel": "x"})
+    a = _lauf("AMAZON.YesIntent", k)
+    assert _namen(k)[-1] == "starte_route" and "warne_fuer" not in _namen(k) and "keine Route" in a["sprache"]
+
+
+def test_alexa_nennt_veraltete_abfahrtsdaten(tmp_path, lade_fixture):  # I8a
+    from test_kern import OB
+    a = _echt(tmp_path)
+    a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
+    asyncio.run(a.kern.zeige_abfahrten(None, datetime(2027, 3, 1, 7, 0, tzinfo=BERLIN)))
+    a.sitz.antworte(OB, status=500)
+    s = _echt_lauf("ZuegeZeigen", a, jetzt=datetime(2027, 3, 1, 7, 4, tzinfo=BERLIN))["sprache"]
+    assert s == "Die Abfahrtsdaten sind von 07:00, gerade keine aktuelle Verbindung."
+
+
+def test_alexa_ohne_cache_bei_toter_abfahrtsquelle_sagt_nicht_gerade_faehrt_nichts(tmp_path):  # I8a
+    from test_kern import OB
+    a = _echt(tmp_path)
+    a.sitz.antworte(OB, status=500)
+    s = _echt_lauf("ZuegeZeigen", a)["sprache"]
+    assert s == "Gerade keine aktuelle Verbindung zu den Abfahrtsdaten."  # Minor 1: ganzer Satz, nie „sind gerade keine“
+
+
+def _abfahrten_dann_ausfall(tmp_path, lade_fixture):
+    """07:00 OpenBoards gesund, danach Status 500 (I8a, R11)."""
+    from test_kern import OB
+    a = _echt(tmp_path, itin_a("07:25"))
+    a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
+    asyncio.run(a.kern.zeige_abfahrten(None, datetime(2027, 3, 1, 7, 0, tzinfo=BERLIN)))
+    a.sitz.antworte(OB, status=500)
+    return a
+
+
+def itin_a(ab):
+    from test_kern import itin
+    return itin(ab)
+
+
+def test_alexa_nennt_ausfall_auch_bei_offener_route(tmp_path, lade_fixture):  # I8a (i), R11
+    a = _abfahrten_dann_ausfall(tmp_path, lade_fixture)
+    _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"}, datetime(2027, 3, 1, 7, 5, tzinfo=BERLIN))
+    s = _echt_lauf("ZuegeZeigen", a, jetzt=datetime(2027, 3, 1, 7, 6, tzinfo=BERLIN))["sprache"]
+    assert s == "Die Abfahrtsdaten sind von 07:00, gerade keine aktuelle Verbindung." and "pünktlich" not in s
+
+
+def test_alexa_nennt_ausfall_auch_bei_laufender_warnung(tmp_path, lade_fixture):  # I8a (ii), R11
+    a = _abfahrten_dann_ausfall(tmp_path, lade_fixture)
+    t5, t6 = datetime(2027, 3, 1, 7, 5, tzinfo=BERLIN), datetime(2027, 3, 1, 7, 6, tzinfo=BERLIN)
+    _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"}, t5)
+    _echt_lauf("RouteStarten", a, jetzt=t5)
+    asyncio.run(a.kern.takt(t5))  # meldet WARNUNG_START (20 Min. vor Abfahrt)
+    assert a.kern.anzeige_daten(t6)["ansicht"] == "WARNUNG"  # Voraussetzung des Falls
+    s = _echt_lauf("ZuegeZeigen", a, jetzt=t6)["sprache"]
+    assert s == "Die Abfahrtsdaten sind von 07:00, gerade keine aktuelle Verbindung." and "pünktlich" not in s
+
+
+def test_alexa_gesunde_quelle_bei_offener_route_nennt_abfahrten(tmp_path, lade_fixture):  # I8a (iii), R11
+    from test_kern import OB
+    a = _echt(tmp_path, itin_a("07:25"))
+    a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
+    _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"}, datetime(2027, 3, 1, 7, 5, tzinfo=BERLIN))
+    s = _echt_lauf("ZuegeZeigen", a, jetzt=datetime(2027, 3, 1, 7, 6, tzinfo=BERLIN))["sprache"]
+    assert "keine aktuelle Verbindung" not in s and "Abfahrten" in s
+
+
+def _status(*quellen):
+    return {"quellen": [{"name": n, "ok": ok, "letzter_erfolg": t} for n, ok, t in quellen]}
+
+
+def test_veraltet_nur_wenn_keine_abfahrtsquelle_frisch():  # I8a, R11 (Startwert), mit FakeKern
+    frisch = JETZT.astimezone(UTC).isoformat()
+    alt = datetime(2027, 3, 1, 11, 0, tzinfo=BERLIN).astimezone(UTC).isoformat()
+    for st, sagt_ausfall in [(_status(("openboards", True, frisch), ("transitous", False, alt)), False),
+                             (_status(("openboards", False, alt), ("transitous", True, frisch)), False),
+                             (_status(("openboards", True, alt), ("transitous", True, alt)), True),  # zu alt
+                             (_status(("openboards", False, alt), ("transitous", False, None)), True)]:
+        s = _lauf("ZuegeZeigen", _kern(status=st))["sprache"]
+        assert ("keine aktuelle Verbindung" in s) is sagt_ausfall, st
+    s = _lauf("ZuegeZeigen", _kern(status=_status(("openboards", False, alt), ("transitous", False, alt))))["sprache"]
+    assert s == "Die Abfahrtsdaten sind von 11:00, gerade keine aktuelle Verbindung."  # Berlin-Zeit, nicht UTC
+
+
+def test_alexa_nennt_tote_verbindungsabfrage_und_tageslimit(tmp_path):  # I8b
+    from test_kern import PLAN
+    a = _echt(tmp_path)
+    a.sitz.antworte(PLAN, status=500)
+    s = _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"})["sprache"]
+    assert s == "Die Verbindungsabfrage geht gerade nicht."
+    k = a.kern.kontingente["transitous"]
+    while k.stand(JETZT) < k.stopp_bei - 1:  # die Ortssuche zählt die letzte Anfrage, der Plan scheitert am Limit
+        k.zaehle(JETZT)
+    s = _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"})["sprache"]
+    assert s == "Tageslimit erreicht, Verbindungen erst ab Mitternacht."
+
+
+def test_echt_keine_verbindung_bleibt_keine_verbindung(tmp_path):  # I8b: nur bei gesunder Quelle
+    from test_kern import PLAN
+    a = _echt(tmp_path)
+    a.sitz.antworte(PLAN, json={"itineraries": [], "direct": []})
+    assert _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"})["sprache"].startswith("Ich habe keine Verbindung")
+
+
+def test_ortssuche_ausfall_wird_gesagt(tmp_path):  # I8c
+    a = _echt(tmp_path, geocode=dict(status=500))
+    assert _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"})["sprache"] == "Die Ortssuche geht gerade nicht."
+
+
+def test_launch_ohne_sprache_oeffnet_das_mikrofon_nicht():  # F1
+    assert _lauf(None, _kern(), typ="LaunchRequest")["ende"] is True
+
+
+def test_pause_beenden_hebt_die_pause_auf():  # F2
+    k = _kern()
+    a = _lauf("PauseBeenden", k)
+    assert k.aufrufe == [("pausiere", {"bis": None, "nur_am": None})] and a["sprache"] == "Die Pause ist aufgehoben."
+
+
+def test_favorit_starten_mit_echtem_kern_nennt_losgehzeit(tmp_path):  # M4
+    from test_kern import itin
+    a = _echt(tmp_path, itin("12:17"))
+    a.kern.einstellungen["favoriten"] = {"Arbeit": {"name": "Musterhausen Nord", "lat": 50.1, "lon": 10.1,
+                                                     "stop_id": "syn_stop_n"}}
+    s = _echt_lauf("FavoritStarten", a, {"name": "Arbeit"})["sprache"]
+    assert s.startswith("Okay, Arbeit. ") and "Geh um 12:09 los, die S9 fährt um 12:17" in s
+
+
+def test_kein_beispielsatz_der_warnung_ohne_linie():  # M5
+    w = next(i for i in _modell()["intents"] if i["name"] == "Warnung")
+    assert all("{linie}" in s for s in w["samples"])
+
+
+def _passt(satz, intent):
+    import re
+    m = _modell()
+    werte = {t["name"]: [w["name"]["value"] for w in t["values"]] + [y for w in t["values"] for y in w["name"].get("synonyms", [])]
+             for t in m["types"]}
+    for i in m["intents"]:
+        if i["name"] != intent:
+            continue
+        slots = {s["name"]: s["type"] for s in i.get("slots", [])}
+        for muster in i["samples"]:
+            rx = re.sub(r"\\\{(\w+)\\\}", lambda x: "(?:" + "|".join(map(re.escape, werte[slots[x.group(1)]])) + ")"
+                        if slots[x.group(1)] in werte else r".+", re.escape(muster))
+            if re.fullmatch(rx, re.sub(r"[,.?!]", "", satz), re.I):
+                return True
+    return False
+
+
+# Alle Nutzersätze aus Design §8–§10 wörtlich, nur mit erfundenen Werten (Design: X -> Testdorf, erste Linie -> S9, Bus -> 999).
+# §8 „nur <Linie>“, „nur Busse“, „nur Bus <Nummer>“ sind Bruchstücke hinter „zeig die Züge“: nur mit Trägersatz „zeig …“ geprüft,
+# kein eigenes Muster aus dem Slot allein (Startwert A4.4).
+DESIGN_SAETZE = [
+    ("zeig nur S9", "ZuegeZeigen"), ("zeig nur Busse", "ZuegeZeigen"), ("zeig nur Bus 999", "ZuegeZeigen"),
+    ("Wann muss ich los, um 13 Uhr in Testdorf zu sein?", "RouteFrage"),
+    ("Wann fährt die nächste nach Testdorf?", "RouteFrage"),
+    ("Wie komme ich von Testdorf nach Hause?", "RouteFrage"),
+    ("speichere das als Arbeit", "FavoritSpeichern"),
+    ("Route starten", "RouteStarten"),
+    ("warne mich für die S9 um 7:27", "Warnung"),
+    ("Urlaub bis Sonntag", "Pause"), ("morgen keine Fahrt", "Pause"),
+]
+EIGENE_SAETZE = [
+    ("wie komme ich von Testdorf nach zuhause", "RouteFrage"),
+    ("Verbindung von Testdorf nach zuhause", "RouteFrage"),
+    ("ich bin in Testdorf wie komme ich nach zuhause", "RouteFrage"),
+    ("wie komme ich nach Testdorf", "RouteFrage"),
+    ("wie komme ich von zuhause nach Testdorf", "RouteFrage"),
+    ("Montag keine Fahrt", "Pause"), ("Montag fahre ich nicht", "Pause"),
+    ("Urlaub bis Freitag", "Pause"), ("Pause beenden", "PauseBeenden"),
+    ("Urlaub ist vorbei", "PauseBeenden"), ("keine Pause mehr", "PauseBeenden"),
+]
+
+
+@pytest.mark.parametrize("satz,intent", DESIGN_SAETZE + EIGENE_SAETZE)
+def test_design_beispielsaetze_haben_ein_muster(satz, intent):  # I9
+    assert _passt(satz, intent), satz
+
+
+
+def test_zurueck_dreht_die_richtung_nicht_um():  # I9
+    t = {t["name"]: t for t in _modell()["types"]}["RICHTUNG"]
+    nach = next(v for v in t["values"] if v["name"]["value"] == befehle.NACH_HAUSE)["name"]["synonyms"]
+    assert "zurück" not in nach
+
+
+def test_nein_loescht_die_warnfrage():  # Minor 2
+    k = _kern(ortssuche=[MITTE], frage_route=(_verb(_t(12, 17), echtzeit=False), None), starte_route=True)
+    _lauf("RouteFrage", k, {"ziel": "x"})
+    _lauf("AMAZON.NoIntent", k)
+    a = _lauf("AMAZON.YesIntent", k)
+    assert "starte_route" not in _namen(k) and "keine Frage" in a["sprache"]
+
+
+def test_ortssuche_tageslimit_wird_gesagt():  # Minor 5a
+    from wandanzeige.modelle import KontingentErschoepft
+    a = _lauf("RouteFrage", _kern(ortssuche=KontingentErschoepft()), {"ziel": "x"})
+    assert a["sprache"] == "Tageslimit erreicht, Verbindungen erst ab Mitternacht."

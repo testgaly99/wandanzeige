@@ -41,8 +41,13 @@
             "ich muss um {zeit} in {ziel} {zeitbezug}",
             "ich will am {datum} um {zeit} in {ziel} {zeitbezug}",
             "wann fährt der nächste Zug nach {ziel}",
+            "wann fährt die nächste nach {ziel}",
+            "wann muss ich los um {zeit} in {ziel} zu {zeitbezug}",
             "Verbindung nach {ziel}",
-            "Verbindung {richtung} nach {ziel}"
+            "Verbindung {richtung} nach {ziel}",
+            "wie komme ich von {ziel} {richtung}",
+            "Verbindung von {ziel} {richtung}",
+            "ich bin in {ziel} wie komme ich {richtung}"
           ]
         },
         {
@@ -72,7 +77,7 @@
           ],
           "samples": [
             "warne mich vor der {linie} um {zeit}",
-            "warne mich vor dem Zug um {zeit}",
+            "warne mich für die {linie} um {zeit}",
             "sag mir Bescheid wegen der {linie} um {zeit}",
             "überwache die {linie} um {zeit}"
           ]
@@ -98,8 +103,15 @@
             "Pause bis {bis}",
             "keine Warnungen bis {bis}",
             "am {nur_am} fahre ich nicht",
-            "keine Fahrt am {nur_am}"
+            "keine Fahrt am {nur_am}",
+            "{nur_am} keine Fahrt",
+            "{nur_am} fahre ich nicht"
           ]
+        },
+        {
+          "name": "PauseBeenden",
+          "slots": [],
+          "samples": ["Pause beenden", "Urlaub ist vorbei", "keine Pause mehr"]
         },
         {
           "name": "BildschirmAn",
@@ -151,7 +163,7 @@
           "name": "RICHTUNG",
           "values": [
             {"name": {"value": "von zuhause", "synonyms": ["von hier", "ab hier", "von daheim"]}},
-            {"name": {"value": "nach zuhause", "synonyms": ["zurück", "heim", "nach Hause"]}}
+            {"name": {"value": "nach zuhause", "synonyms": ["zurück nach Hause", "heim", "nach Hause"]}}
           ]
         },
         {

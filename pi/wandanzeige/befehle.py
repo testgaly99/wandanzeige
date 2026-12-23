@@ -5,10 +5,12 @@ vergisst sie, das ist gewollt (Frage verfällt). Bei mehreren Nutzern bräuchte 
 """
 from datetime import date, datetime, time, timedelta
 
-from .modelle import BERLIN, UTC
-from .sprache import abfahrten_satz, erste_fahrt, hat_prognose, routen_satz, uhrzeit
+from .modelle import BERLIN, UTC, KontingentErschoepft
+from .quellen import QuelleFehler
+from .sprache import abfahrten_satz, erste_fahrt, hat_prognose, routen_satz
 
 _VERFALL = timedelta(minutes=10)
+LIMIT_SATZ = "Tageslimit erreicht, Verbindungen erst ab Mitternacht."
 # Kanonwerte der Slot-Typen RICHTUNG und ZEITBEZUG im Modell (ein Test gleicht sie ab)
 ANKUNFT = "an"
 NACH_HAUSE = "nach zuhause"
@@ -65,18 +67,50 @@ def _zeitpunkt(slots, jetzt):
     return z, None
 
 
+def _quelle_gestoert(kern, jetzt):
+    """Satz, wenn „keine Verbindung“ in Wahrheit ein Ausfall oder das Tageslimit ist (nie als Fahrplanaussage)."""
+    s = kern.status(jetzt)
+    if any(k["name"] == "transitous" and k["stand"] >= k["stopp_bei"] for k in s.get("kontingente", [])):
+        return LIMIT_SATZ
+    if any(q["name"] == "verbindungen" and not q["ok"] for q in s.get("quellen", [])):
+        return "Die Verbindungsabfrage geht gerade nicht."
+    return None
+
+
 async def _route(b, kern, jetzt, ort, anfrage):
     a, p = await kern.frage_route(ort, anfrage["zeit"], anfrage["ankunft"], anfrage["heim"], jetzt)
     _offen.pop("warnen", None)
+    if a is None and (grund := _quelle_gestoert(kern, jetzt)):
+        return _antwort(b, grund)
     if a is not None and not hat_prognose(a) and not erste_fahrt(a).ausfall:
-        f = erste_fahrt(a)
-        _offen["warnen"] = (f.linie or f.art, f.ab_soll.astimezone(BERLIN).time(), jetzt)
+        _offen["warnen"] = (jetzt,)  # nur der Merker für das „Ja“; die Route selbst steht im Kern
     return _antwort(b, routen_satz(a, p, kern.einstellungen["fussweg_min"], ort.name))
+
+
+def _abfahrten_stand(kern, jetzt):
+    """(veraltet, letzter Erfolg als Berlin-Zeit | None) der Abfahrtsquellen. Nicht aus anzeige_daten: die Frische
+    dort gilt für die gezeigte Ansicht (A4.4-R11). Veraltet, wenn keine konfigurierte Quelle ok und frisch ist."""
+    namen = set(kern.einstellungen["abfahrten_quellen"].values())
+    grenze = timedelta(minutes=kern.einstellungen["datenfrische_min"])
+    stand, frisch = [], False
+    for q in kern.status(jetzt).get("quellen", []):
+        if q["name"] not in namen or not q.get("letzter_erfolg"):
+            continue
+        t = datetime.fromisoformat(q["letzter_erfolg"]).astimezone(UTC)
+        stand.append(t)
+        frisch = frisch or (q["ok"] and jetzt.astimezone(UTC) - t <= grenze)
+    return not frisch, max(stand).astimezone(BERLIN) if stand else None
 
 
 async def _zuege_zeigen(b, kern, jetzt):
     f = b["slots"].get("filter") or None
-    return _antwort(b, abfahrten_satz(await kern.zeige_abfahrten(f, jetzt), f))
+    liste = await kern.zeige_abfahrten(f, jetzt)
+    veraltet, stand = _abfahrten_stand(kern, jetzt)
+    if veraltet:  # alter Stand oder nie ein Erfolg: nie mit Status sprechen, nie „fährt nichts“
+        if stand is None:
+            return _antwort(b, "Gerade keine aktuelle Verbindung zu den Abfahrtsdaten.")
+        return _antwort(b, f"Die Abfahrtsdaten sind von {stand:%H:%M}, gerade keine aktuelle Verbindung.")
+    return _antwort(b, abfahrten_satz(liste, f))
 
 
 async def _ausblenden(b, kern, jetzt):
@@ -93,7 +127,12 @@ async def _route_frage(b, kern, jetzt):
     if frage:
         return _antwort(b, frage)
     anfrage = {"zeit": zeit, "ankunft": s.get("zeitbezug") == ANKUNFT, "heim": s.get("richtung") != NACH_HAUSE}
-    orte = await kern.ortssuche(ziel)
+    try:
+        orte = await kern.ortssuche(ziel)
+    except KontingentErschoepft:
+        return _antwort(b, LIMIT_SATZ)
+    except QuelleFehler:
+        return _antwort(b, "Die Ortssuche geht gerade nicht.")
     _offen.pop("auswahl", None)
     if not orte:
         return _antwort(b, f"Ich habe {ziel} nicht gefunden.")
@@ -154,7 +193,11 @@ async def _favorit_starten(b, kern, jetzt):
     if not name:
         return _antwort(b, "Welchen Favoriten meinst du?")
     if await kern.starte_favorit(name, jetzt):
-        return _antwort(b, f"Okay, {name}.")
+        rt = getattr(kern, "zuletzt_gestartet", None)  # außerhalb von V6 (A4.4-R10); FakeKern hat es nicht
+        if rt is None:
+            return _antwort(b, f"Okay, {name}.")
+        satz = routen_satz(rt.plan_a, rt.plan_b, kern.einstellungen["fussweg_min"], rt.ziel.name)
+        return _antwort(b, f"Okay, {name}. " + satz.removesuffix(" Soll ich dich warnen?"))  # schon gestartet
     return _antwort(b, f"Den Favoriten {name} kenne ich nicht.")
 
 
@@ -165,6 +208,11 @@ async def _pause(b, kern, jetzt):
     kern.pausiere(bis, nur_am)
     d = bis or nur_am
     return _antwort(b, f"Okay, Pause {'bis' if bis else 'am'} {d.day}.{d.month}.")
+
+
+async def _pause_beenden(b, kern, jetzt):
+    kern.pausiere(None, None)
+    return _antwort(b, "Die Pause ist aufgehoben.")
 
 
 async def _bildschirm_an(b, kern, jetzt):
@@ -187,13 +235,11 @@ async def _ja(b, kern, jetzt):
     _offen.pop("warnen", None)
     if w is None:
         return _antwort(b, "Dazu habe ich gerade keine Frage.")
-    linie, t = w
-    if await kern.warne_fuer(linie, t, jetzt):
-        return _antwort(b, f"Okay, ich warne dich vor der {linie} um {t.strftime('%H:%M')}.")
-    return _antwort(b, "Die Fahrt habe ich nicht mehr gefunden.")
+    return await _route_starten(b, kern, jetzt)
 
 
 async def _nein(b, kern, jetzt):
+    _offen.pop("warnen", None)  # „Nein“ beantwortet die Warnfrage; ein späteres „Ja“ startet nichts
     return _antwort(b, "Okay.")
 
 
@@ -215,7 +261,7 @@ ZWEIGE = {
     "RouteFrage": _route_frage, "RouteFrageSuche": _route_frage,
     "RouteStarten": _route_starten, "RouteBeenden": _route_beenden,
     "Warnung": _warnung, "FavoritSpeichern": _favorit_speichern, "FavoritStarten": _favorit_starten,
-    "Pause": _pause, "BildschirmAn": _bildschirm_an, "EinstellungenZeigen": _einstellungen,
+    "Pause": _pause, "PauseBeenden": _pause_beenden, "BildschirmAn": _bildschirm_an, "EinstellungenZeigen": _einstellungen,
     "PasswortZuruecksetzen": _passwort, "Auswahl": _auswahl,
     "AMAZON.YesIntent": _ja, "AMAZON.NoIntent": _nein, "AMAZON.HelpIntent": _hilfe,
     "AMAZON.StopIntent": _stop, "AMAZON.CancelIntent": _stop, "AMAZON.FallbackIntent": _unklar,
@@ -230,7 +276,7 @@ async def verarbeite(befehl: dict, kern, jetzt) -> dict:
     typ = befehl.get("anfrage_typ")
     if typ == "LaunchRequest":
         kern.geweckt(jetzt)
-        return _antwort(befehl, "")
+        return _antwort(befehl, "", ende=True)  # Bildschirm wacht auf, das Mikrofon bleibt zu
     if typ == "SessionEndedRequest":
         return _antwort(befehl, "", ende=True)
     b = {**befehl, "slots": befehl.get("slots") or {}}
