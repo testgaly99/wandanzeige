@@ -30,10 +30,12 @@ def _lauf(tmp_path, liste=None, stub=True, **env):
         (tmp_path / "wlr-randr").write_bytes(STUB.encode())
         (tmp_path / "wlr-randr").chmod(0o755)
     log = tmp_path / "aufrufe.txt"
+    shell = _shell()
     umgebung = {**os.environ, "STUB_LISTE": liste or "", "STUB_LOG": str(log), **env}
-    if stub:
-        umgebung["PATH"] = str(tmp_path) + os.pathsep + os.environ["PATH"]
-    erg = subprocess.run([_shell(), "-c", _block()], env=umgebung, capture_output=True, timeout=60)
+    # Ordner der Shell vor den PATH: sonst nimmt das Skript aus PowerShell heraus Windows' timeout.exe statt GNU timeout.
+    pfad = [str(tmp_path)] if stub else []
+    umgebung["PATH"] = os.pathsep.join(pfad + [str(Path(shell).parent), os.environ["PATH"]])
+    erg = subprocess.run([shell, "-c", _block()], env=umgebung, capture_output=True, timeout=60)
     aufrufe = log.read_text().splitlines() if log.exists() else []
     return erg, aufrufe
 
