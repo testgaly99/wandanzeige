@@ -399,6 +399,57 @@ def test_feste_ankunftsfahrt_ohne_daten_meldet_spaet_und_warnt_nach_erholung_nor
     assert naechste_abfrage(h, T(6, 22), 18) == T(6, 24)  # auch abseits des 5-Min.-Takts
 
 
+AUSFALL_OHNE_DATEN = "Die S9 um 12:17 fällt aus. Gerade keine aktuellen Daten für eine Alternative, bitte selbst prüfen."
+
+
+def test_bekannter_ausfall_ohne_daten_zur_warnzeit_meldet_ausfall_nie_geh_los():  # A4.4 R18 a
+    e, a = E(), Verbindung((S9(ist=0, ausfall=True),))
+    b = Verbindung((A("bus", "999", "Musterhausen", "Testdorf", T(12, 29), T(13, 5), ist=0),))
+    f = fahrt(Verbindung((S9(ist=0),)))
+    assert bewerte(f, [a], T(11, 30), e) == [] and f.verbindung is a  # bekannt, ohne Plan B, vor der Warnzeit
+    assert bewerte(f, [], T(11, 56), e) == []
+    ev = bewerte(f, [], T(11, 57), e)
+    assert ev == [Ereignis("KEINE_VERBINDUNG", AUSFALL_OHNE_DATEN)]
+    assert kanaele(ev[0], e, kont(), T(11, 57)) == {"bildschirm", "handy", "lampen", "ansage"}
+    assert f.verbindung is a and {"WARNUNG_START", "KEINE_VERBINDUNG"} <= f.gemeldet  # Wand bleibt bei AUSFALL
+    assert bewerte(f, [], T(11, 59), e) == bewerte(f, [a], T(12, 0), e) == []  # nicht doppelt, auch nach Erholung
+    assert bewerte(f, [a, b], T(12, 1), e) == [Ereignis(  # Erholung mit Plan B: normale Bewertung
+        "PLAN_B", "Die S9 um 12:17 fällt aus. Plan B: Geh um 12:21 los, der Bus 999 fährt um 12:29 nach Testdorf.")]
+
+
+def test_plan_b_offen_ohne_daten_zur_warnzeit_meldet_plan_b_mit_zusatz():  # A4.4 R18 a
+    e, a = E(), Verbindung((S9(ist=0, ausfall=True),))
+    b = Verbindung((A("bus", "999", "Musterhausen", "Testdorf", T(12, 29), T(13, 5), ist=0),))
+    f = fahrt(Verbindung((S9(ist=0),)))
+    assert bewerte(f, [a, b], T(11, 30), e) == [] and f.verbindung is b  # Plan B steht fest, Warnzeit 12:09
+    assert bewerte(f, [], T(12, 8), e) == []
+    assert bewerte(f, [], T(12, 9), e) == [Ereignis(
+        "PLAN_B", "Die S9 um 12:17 fällt aus. Plan B: Geh um 12:21 los, der Bus 999 fährt um 12:29 nach Testdorf. "
+                  "Gerade keine aktuellen Daten, bitte selbst prüfen.")]
+    assert f.verbindung is b and any(k.startswith("PLAN_B:") for k in f.gemeldet)  # die Wand zeigt Plan B
+    assert not any(k.startswith("PLAN_B_OFFEN:") for k in f.gemeldet)
+    assert bewerte(f, [], T(12, 11), e) == []
+    assert bewerte(f, [a, b], T(12, 13), e) == bewerte(f, [a, b], T(12, 15), e) == []  # nicht noch einmal als neu
+
+
+def test_bekannter_zustand_ohne_daten_rechnet_in_utc():  # A4.4 R18 a, Regel 17: Herbstnacht
+    # 02:10 MEZ ist die zweite 02:xx-Stunde (01:10 UTC); Warnzeit 00:50 UTC = 02:50 MESZ, nach Wanduhr läge sie danach
+    e, d = E(), datetime(2027, 10, 31, 1, 10, tzinfo=UTC).astimezone(BERLIN)
+    zug = lambda ausfall=False: A("zug", "S9", "Musterhausen", "Beispielstadt", d, U(d, 24), ist=0, ausfall=ausfall)  # noqa: E731
+    a = Verbindung((zug(True),))
+    f = fahrt(Verbindung((zug(),)), zeit=d)
+    assert bewerte(f, [a], U(d, -60), e) == [] and bewerte(f, [], U(d, -21), e) == []
+    assert bewerte(f, [], U(d, -20), e) == [Ereignis(
+        "KEINE_VERBINDUNG", "Die S9 um 02:10 fällt aus. Gerade keine aktuellen Daten für eine Alternative, bitte selbst prüfen.")]
+    bus = Verbindung((A("bus", "999", "Musterhausen", "Testdorf", U(d, 20), U(d, 50), ist=0),))  # 02:30 MEZ
+    g = fahrt(Verbindung((zug(),)), zeit=d)
+    assert bewerte(g, [a, bus], U(d, -60), e) == [] and g.verbindung is bus
+    assert bewerte(g, [], U(d, -1), e) == []  # Warnzeit von Plan B: 02:30 − 20 = 02:10 MEZ (01:10 UTC)
+    assert bewerte(g, [], U(d, 0), e) == [Ereignis(
+        "PLAN_B", "Die S9 um 02:10 fällt aus. Plan B: Geh um 02:22 los, der Bus 999 fährt um 02:30 nach Testdorf. "
+                  "Gerade keine aktuellen Daten, bitte selbst prüfen.")]
+
+
 def test_start_nach_abfahrt_wird_still_uebersprungen():
     v = Verbindung((S9(ist=0),))
     f = fahrt(v)  # z. B. Neustart nach Stromausfall nach der Abfahrt

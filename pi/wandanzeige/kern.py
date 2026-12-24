@@ -46,7 +46,7 @@ WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samsta
 MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
           "Oktober", "November", "Dezember")
 EPOCHE = datetime(2000, 1, 1, tzinfo=UTC)
-GEWARNT = {"WARNUNG_START", "KEINE_VERBINDUNG"}  # schon gemeldet (R15: auch ohne WARNUNG_START)
+GEWARNT = {"WARNUNG_START", "KEINE_VERBINDUNG", "KV_GEMELDET"}  # schon gemeldet (R15, R18 b: auch ohne WARNUNG_START)
 
 
 def _u(t: datetime) -> datetime:
@@ -305,7 +305,7 @@ class Kern:
     async def takt(self, jetzt: datetime) -> None:
         self._jetzt = jetzt
         schritte = (self._schlaf_pruefen, self._feste_laden, self._abrufe, self._fahrten_abfragen,
-                    self._ueberwachen) if self.uhr_gestellt else ()
+                    self._ueberwachen, self._qr_ohne_passwort) if self.uhr_gestellt else ()
         for schritt in (*schritte, self._bildschirm_pflegen):
             try:
                 await schritt(jetzt)
@@ -738,8 +738,28 @@ class Kern:
         try:
             url = self.einstellungen_url()
             self.qr, self.overlay = {"url": url, "svg": qr_svg(url)}, (Ansicht.EINSTELLUNGEN_QR, jetzt)
+            self._temp_h.pop("qr", None)  # ein alter Hinweis „Adresse nicht bekannt“ gehört nicht neben den QR-Code
         except Exception:  # keine Adresse (kein Netz): Hinweis statt QR-Code
             self._temp("qr", "Die Adresse der Einstellungsseite ist noch nicht bekannt (kein Heimnetz?).", jetzt)
+
+    async def _qr_ohne_passwort(self, jetzt):
+        """Frischer Pi (R19 c): Ohne Passwort führt kein anderer Weg zur Einstellungsseite (die Brücke braucht
+        pi_schluessel, und den trägt man erst dort ein). Darum zeigt die Wand den QR-Code, bis das Passwort steht;
+        jeder Takt erneuert ihn, bevor er nach OVERLAY_DAUER verfällt. „Keine Geheimnisse“ statt „kein passwort_hash“:
+        Alle anderen setzt erst die Seite nach der Anmeldung, die Sicherung enthält keine, und so bleibt die Demo
+        (mit Geheimnissen, ohne Passwort) unverändert. Ohne Adressfunktion (kein Server) nichts."""
+        if self.geheimnisse or self.geheimnisse_defekt or self.einstellungen_url is None:
+            return
+        try:
+            g = self._bereinige(ein.lade_geheimnisse(self.geheimnisse_pfad))  # die Seite schreibt das Passwort direkt
+        except ValueError:  # kaputt oder gerade nicht lesbar: kein QR-Code, die Seite sperrt das Setzen ohnehin
+            return
+        if not g:
+            self.zeige_einstellungen_qr(jetzt)
+            return
+        self.geheimnisse = g
+        if self.overlay and self.overlay[0] is Ansicht.EINSTELLUNGEN_QR:
+            self.overlay = None  # sofort weg, nicht erst nach Ablauf
 
     def neuer_einmal_code(self, jetzt) -> str:
         self.code = self.einmal_code.neu(jetzt)

@@ -5,6 +5,7 @@ import copy
 import dataclasses
 import json
 from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
 
 import pytest
 from aiohttp import web
@@ -1183,3 +1184,121 @@ def test_schlafpruefung_nur_mit_gestellter_uhr(tmp_path, lade_fixture):  # M3
     b = mit_plan(unter(tmp_path, "b"), itin("12:17"))
     r(b.kern.frage_route(ZIEL, None, False, True, hm(0, 30)))
     assert ein.lade_zustand(b.pfad)["schlaf_am"] == "2027-02-28"  # Kontrolle: mit Uhr wird sie gesetzt
+
+
+# --- Korrekturrunde 2 (Rulings A4.4-R18, R19) -------------------------------------------------
+def test_bekannter_ausfall_quelle_tot_zur_warnzeit_meldet_ausfall_auf_allen_kanaelen(tmp_path, anzeige_vertrag):  # R18 a
+    a = route_gestartet(tmp_path)
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True)))  # bekannt vor der Warnzeit, kein Plan B
+    taktet(a, hm(11, 30, 30), hm(11, 50), 60)
+    assert warnmeldungen(a) == []
+    a.sitz.antworte(PLAN, status=500)
+    taktet(a, hm(11, 51), hm(11, 58), 60)
+    text = "Die S9 um 12:17 fällt aus. Gerade keine aktuellen Daten für eine Alternative, bitte selbst prüfen."
+    assert warnmeldungen(a) == [text] and len(a.monkeys()) == 2  # nie „Geh … los“
+    d = a.kern.anzeige_daten(hm(11, 58))
+    anzeige_vertrag(d)
+    s9 = [x["status"] for x in d["warnung"]["plan"]["abschnitte"] if x["art"] != "fuss"]
+    assert d["ansicht"] == "WARNUNG" and d["warnung"]["text"] == text and s9 == ["AUSFALL"]
+
+
+def test_plan_b_offen_quelle_tot_zur_warnzeit_wand_zeigt_plan_b(tmp_path, anzeige_vertrag):  # R18 a
+    a = route_gestartet(tmp_path)
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True), itin("12:37", trip="t2")))
+    taktet(a, hm(11, 30, 30), hm(11, 50), 60)  # Plan B steht fest, seine Warnzeit ist 12:17
+    a.sitz.antworte(PLAN, status=500)
+    taktet(a, hm(11, 51), hm(12, 18), 60)
+    text = ("Die S9 um 12:17 fällt aus. Plan B: Geh um 12:29 los, die S9 fährt um 12:37 nach Musterhausen Nord. "
+            "Gerade keine aktuellen Daten, bitte selbst prüfen.")
+    assert warnmeldungen(a) == [text] and len(a.monkeys()) == 2
+    d = a.kern.anzeige_daten(hm(12, 18))
+    anzeige_vertrag(d)
+    w = d["warnung"]
+    assert (d["ansicht"], w["text"], w["plan_b_aktiv"], w["losgehen"]) == ("WARNUNG", text, True, "12:29")
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True), itin("12:37", trip="t2")))
+    taktet(a, hm(12, 19), hm(12, 30), 60)
+    assert warnmeldungen(a) == [text]  # nach der Erholung nicht noch einmal
+
+
+def _luecke(tmp_path, fest):
+    """Feste Ankunftsfahrt: „Keine Verbindungsdaten“ um 06:22, Erholung um 06:27, echte Warnzeit erst 06:28."""
+    a = Aufbau(tmp_path, einst={"feste_fahrten": [fest]})
+    a.sitz.antworte(PLAN, status=500)
+    taktet(a, hm(6, 20), hm(6, 22), 60)
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("06:48")))
+    taktet(a, hm(6, 23), hm(6, 27), 60)
+    assert warnmeldungen(a) == ["Keine Verbindungsdaten, bitte selbst prüfen."]
+    assert a.kern.fahrten[0].verbindung is not None
+    return a
+
+
+LUECKE_FEST = {**FEST, "zeit": "07:27", "ankunft": True}
+
+
+def test_route_beenden_zwischen_erholung_und_warnzeit(tmp_path):  # R18 b (Re-Review Neuer Fehler 1)
+    a = _luecke(tmp_path, LUECKE_FEST)
+    assert a.kern.beende_route(hm(6, 27, 30)) is True and a.kern.fahrten == []
+    r(a.kern.speichere_einstellungen({"feste_fahrten": [LUECKE_FEST]}))  # Tagesmarke: kommt heute nicht wieder
+    taktet(a, hm(6, 28), hm(6, 40), 60)
+    assert warnmeldungen(a) == ["Keine Verbindungsdaten, bitte selbst prüfen."] and len(a.monkeys()) == 2
+    assert a.kern.fahrten == []
+
+
+def test_einstellungen_speichern_in_der_luecke_meldet_nicht_doppelt(tmp_path):  # R18 b
+    a = _luecke(tmp_path, LUECKE_FEST)
+    a.sitz.antworte(PLAN, status=500)  # die Quelle ist wieder tot
+    r(a.kern.speichere_einstellungen({"feste_fahrten": [LUECKE_FEST]}))  # die gemeldete Fahrt bleibt stehen
+    taktet(a, hm(6, 27, 30), hm(6, 40), 60)
+    assert warnmeldungen(a) == ["Keine Verbindungsdaten, bitte selbst prüfen.",
+                                "Ohne aktuelle Daten: Geh um 06:40 los (Fahrplan)."]
+
+
+def test_frischer_pi_zeigt_den_qr_code_bis_das_passwort_gesetzt_ist(tmp_path, anzeige_vertrag):  # R19 c
+    url = "http://192.168.1.50:8080/einstellungen"
+    (tmp_path / "web").mkdir()
+    k = Kern.laden(tmp_path, echte_quellen(), ausgaenge.Attrappe(), True, sitzung=Sitzung(), einstellungen_url=lambda: url)
+    t, ansichten = hm(11, 30), set()
+    while t < hm(11, 40):  # länger als ein Overlay gilt (2 Min.), Takt alle 5 s
+        r(k.takt(t))
+        for s in (0, 4):
+            d = k.anzeige_daten(t + timedelta(seconds=s))
+            ansichten.add(d["ansicht"])
+        t += timedelta(seconds=5)
+    assert ansichten == {"EINSTELLUNGEN_QR"} and d["qr"]["url"] == url
+    anzeige_vertrag(d)
+
+    async def passwort_setzen():  # derselbe Weg wie auf dem Handy: die Einstellungs-API schreibt die Datei
+        app = web.Application()
+        app.add_routes(routen(k, {"geheimnisse": k.geheimnisse_pfad, "web": tmp_path / "web"}, lambda: t))
+        async with TestClient(TestServer(app)) as c:
+            async with c.post("/api/passwort-setzen", json={"passwort": "test-passwort-123"},
+                              headers={"Origin": f"http://{c.host}:{c.port}"}) as p:
+                assert p.status == 204
+    r(passwort_setzen())
+    r(k.takt(t))  # beim nächsten Takt ist der QR-Code weg, nicht erst nach Ablauf
+    assert k.anzeige_daten(t)["ansicht"] == "DASHBOARD"
+    taktet(SimpleNamespace(kern=k), t, t + timedelta(minutes=5), 5)
+    assert k.anzeige_daten(t + timedelta(minutes=5))["ansicht"] == "DASHBOARD"
+    # kaputte Datei mit Passwort und Zugangsdaten: kein QR-Code (Passwort-setzen ist gesperrt)
+    c = unter(tmp_path, "c")
+    (c / "geheimnisse.json").write_text("{kaputt", encoding="utf-8")
+    kc = Kern.laden(c, echte_quellen(), ausgaenge.Attrappe(), True, sitzung=Sitzung(), einstellungen_url=lambda: url)
+    taktet(SimpleNamespace(kern=kc), hm(11, 30), hm(11, 35), 5)
+    assert kc.anzeige_daten(hm(11, 35))["ansicht"] == "DASHBOARD"
+
+
+def test_frischer_pi_ohne_heimnetz_zeigt_dauerhaft_den_hinweis(tmp_path):  # R19 c
+    adresse = []
+
+    def url():
+        if not adresse:
+            raise OSError("kein Netz")
+        return adresse[0]
+    k = Kern.laden(tmp_path, echte_quellen(), ausgaenge.Attrappe(), True, sitzung=Sitzung(), einstellungen_url=url)
+    taktet(SimpleNamespace(kern=k), hm(11, 30), hm(11, 45), 5)  # länger als der Hinweis allein gilt (10 Min.)
+    d = k.anzeige_daten(hm(11, 45, 4))
+    assert d["ansicht"] == "DASHBOARD" and d["qr"] is None and "noch nicht bekannt" in d["hinweis"]
+    adresse.append("http://192.168.1.50:8080/einstellungen")  # das WLAN ist da (z. B. kurz nach dem Start)
+    r(k.takt(hm(11, 45, 5)))
+    d = k.anzeige_daten(hm(11, 45, 6))
+    assert d["ansicht"] == "EINSTELLUNGEN_QR" and d["hinweis"] is None  # kein alter Hinweis neben dem QR-Code

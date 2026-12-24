@@ -70,7 +70,7 @@ def test_start_mit_leerem_datenordner_antwortet_und_endet_sauber(tmp_path, anzei
     port, status, daten, status_anzeige, uebrig = r(ablauf())
     assert ordner.is_dir()
     assert (status, status_anzeige) == (200, 200)
-    assert daten["ansicht"] == "DASHBOARD"
+    assert daten["ansicht"] == "EINSTELLUNGEN_QR" and daten["qr"]["url"].endswith("/einstellungen")  # frischer Pi ohne Passwort zeigt den Weg zur Einstellungsseite (A4.4 kern K2 c)
     anzeige_vertrag(daten)
     assert uebrig == []
     with pytest.raises(OSError):
