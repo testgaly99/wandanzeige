@@ -379,7 +379,7 @@ function seiteHilfe() {
     h("ol", {},
       h("li", { text: "Die beschädigte Datei muss einmal beiseitegeräumt werden. Das geht nur am Pi selbst: per SSH (Fernzugriff auf die Befehlszeile des Pi) oder mit einer Tastatur am Pi; der Befehl steht in der Anleitung WIEDERHERSTELLEN." }),
       h("li", { text: "Starte die Wandanzeige neu (Strom kurz trennen). Der Hinweis verschwindet, und der Bildschirm zeigt von selbst einen QR-Code zur Einstellungsseite, weil noch kein Passwort gesetzt ist." }),
-      h("li", { text: "Scanne den QR-Code mit dem Handy (oder tippe die Zahlen-Adresse aus der Anleitung WIEDERHERSTELLEN ein), tippe auf der Seite auf „Zum ersten Mal hier?“ und lege ein neues Passwort fest." }),
+      h("li", { text: "Scanne den QR-Code mit dem Handy oder tippe die Adresse ein, die auf dem Bildschirm unter dem QR-Code steht. Tippe dann auf „Zum ersten Mal hier? Passwort festlegen“ und lege ein neues Passwort fest." }),
       h("li", { text: "Trage danach die Schlüssel neu ein: auf der Seite „Verbindungen“ den Schlüssel für die Alexa-Verbindung (hast du ihn nicht mehr, einen neuen erzeugen und denselben Wert im Worker hinterlegen, siehe Anleitung WIEDERHERSTELLEN) und die Zugangsdaten für die Zug-Abfahrten, dazu die Zugangsdaten auf den Seiten Warnungen, Kalender und To-dos. Ohne den Schlüssel für die Alexa-Verbindung bleibt Alexa stumm." }))) };
 }
 

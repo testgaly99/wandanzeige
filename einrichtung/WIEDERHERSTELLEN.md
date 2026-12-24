@@ -57,9 +57,11 @@ Meldet die Einstellungsseite, dass die Datei mit Passwort und Zugangsdaten besch
 2. **Wandanzeige neu starten:** `systemctl --user restart wandanzeige`
    - *Warum:* Der Hinweis auf dem Bildschirm verschwindet erst mit dem Neustart. Danach zeigt die Anzeige den QR-Code zur Einstellungsseite, weil noch kein Passwort gesetzt ist.
    - *Erkennbar:* `systemctl --user status wandanzeige` zeigt „active“, auf dem Bildschirm erscheint der QR-Code.
-3. **Erststart wie in der Tabelle oben** (`passwort_hash`): QR-Code scannen oder die Adresse eintippen, „Zum ersten Mal hier?“, neues Passwort.
+3. **Erststart wie in der Tabelle oben** (`passwort_hash`): QR-Code scannen oder die Adresse eintippen, die unter dem QR-Code steht, „Zum ersten Mal hier? Passwort festlegen“, neues Passwort.
+   - *Warum:* Ohne Passwort gibt es keine Anmeldung, und der Erststart legt es neu an. Er geht nur, solange noch kein Passwort gesetzt ist, deshalb erst nach den Schritten 1 und 2.
    - *Erkennbar:* Die Anmeldung mit dem neuen Passwort klappt.
 4. **Geheimnisse aus der Tabelle neu eintragen,** zuerst `pi_schluessel` (neuer Zufallswert, derselbe Wert zugleich im Worker), dann die Zugangsdaten für Abfahrten, Warnungen, Kalender und To-dos.
+   - *Warum:* Mit der beiseitegeräumten Datei sind alle Schlüssel weg. `pi_schluessel` zuerst, weil ohne ihn die Verbindung zum Worker und damit zu Alexa nicht startet; der Worker braucht denselben Wert.
    - *Erkennbar:* Auf der Einstellungsseite zeigen die Quellen „ok“, Alexa antwortet wieder.
 
 ## Was die Sicherung enthält
