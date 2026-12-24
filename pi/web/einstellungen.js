@@ -377,9 +377,9 @@ function seiteHilfe() {
     h("h3", { text: "Datei mit Passwort und Zugangsdaten beschädigt" }),
     h("p", { text: "Wenn die Seite meldet, dass die Datei mit Passwort und Zugangsdaten beschädigt ist, kannst du dich nicht mehr anmelden. Deine Einstellungen sind davon nicht betroffen. Lässt sich die Datei noch lesen, legt die Wandanzeige zur Sicherheit eine Kopie daneben ab; die Datei selbst bleibt unverändert. Ein neues Passwort kannst du erst festlegen, wenn sie beiseitegeräumt ist." }),
     h("ol", {},
-      h("li", { text: "Die beschädigte Datei muss einmal beiseitegeräumt werden. Das geht nur am Pi selbst (SSH oder Tastatur); der Befehl steht in der Anleitung WIEDERHERSTELLEN." }),
-      h("li", { text: "Starte die Wandanzeige neu (Strom kurz trennen). Damit verschwindet der Hinweis auf dem Bildschirm." }),
-      h("li", { text: "Öffne danach diese Seite noch einmal über die Adresse des Pi im Heimnetz (dieselbe Adresse wie jetzt), tippe auf „Zum ersten Mal hier?“ und lege ein neues Passwort fest. Alexa kann in diesem Zustand nicht helfen: Der Schlüssel für die Alexa-Verbindung ist mit der Datei weg." }),
+      h("li", { text: "Die beschädigte Datei muss einmal beiseitegeräumt werden. Das geht nur am Pi selbst: per SSH (Fernzugriff auf die Befehlszeile des Pi) oder mit einer Tastatur am Pi; der Befehl steht in der Anleitung WIEDERHERSTELLEN." }),
+      h("li", { text: "Starte die Wandanzeige neu (Strom kurz trennen). Der Hinweis verschwindet, und der Bildschirm zeigt von selbst einen QR-Code zur Einstellungsseite, weil noch kein Passwort gesetzt ist." }),
+      h("li", { text: "Scanne den QR-Code mit dem Handy (oder tippe die Zahlen-Adresse aus der Anleitung WIEDERHERSTELLEN ein), tippe auf der Seite auf „Zum ersten Mal hier?“ und lege ein neues Passwort fest." }),
       h("li", { text: "Trage danach die Schlüssel neu ein: auf der Seite „Verbindungen“ den Schlüssel für die Alexa-Verbindung (hast du ihn nicht mehr, einen neuen erzeugen und denselben Wert im Worker hinterlegen, siehe Anleitung WIEDERHERSTELLEN) und die Zugangsdaten für die Zug-Abfahrten, dazu die Zugangsdaten auf den Seiten Warnungen, Kalender und To-dos. Ohne den Schlüssel für die Alexa-Verbindung bleibt Alexa stumm." }))) };
 }
 

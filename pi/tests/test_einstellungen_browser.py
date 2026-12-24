@@ -647,9 +647,9 @@ def test_hilfe_erklaert_beschaedigte_datei(seite, testseite):
     t = seite.locator('section[data-seite="hilfe"]').inner_text()
     assert "Datei mit Passwort und Zugangsdaten beschädigt" in t
     # nur das echte Verhalten: kein Einmal-Code, keine Sicherung der Geheimnisse, keine Dateinamen (Design §12)
-    assert "Zum ersten Mal hier?" in t and "dieselbe Adresse" in t and "WIEDERHERSTELLEN" in t
-    # ohne Pi-Schlüssel gibt es keine Brücke, also auch keinen QR-Code per Alexa (Re-Review 1, Important 3)
-    assert "Sage „Alexa" not in t and "QR-Code" not in t
+    assert "Zum ersten Mal hier?" in t and "QR-Code" in t and "WIEDERHERSTELLEN" in t and "SSH" in t
+    # ohne Pi-Schlüssel gibt es keine Brücke, also keinen Weg über Alexa; der QR-Code kommt von der Wand selbst (kern K2 c)
+    assert "Alexa" not in t.split("Trage danach")[0]
     assert "Alexa-Verbindung" in t and "Verbindungen" in t
     for verboten in ["Sicherung", "Einmal-Code", "geheimnisse.json", "Karte"]:
         assert verboten not in t, verboten
