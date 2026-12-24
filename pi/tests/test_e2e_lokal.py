@@ -20,6 +20,7 @@ import ctypes
 import json
 import logging
 import os
+import re
 import socket
 import sqlite3
 import statistics
@@ -44,6 +45,7 @@ from wandanzeige.modelle import BERLIN, UTC, Ort
 
 pytestmark = pytest.mark.e2e
 
+MODUL = sys.modules[__name__]  # Ersatz für Selbsttests per patch.object(MODUL, ...): setzt nur einen Namen, leert nie das Modul-Dict
 PI = Path(__file__).resolve().parent.parent
 CODE = PI.parent
 WORKER = CODE / "worker"
@@ -131,6 +133,19 @@ def blockiert(text: str):
     pytest.exit(f"BLOCKED: {text}", returncode=BLOCKED_EXIT_CODE)
 
 
+_ABBAU_GEMELDET: list = []
+
+
+def blockiere_im_abbau(text: str):
+    """BLOCKED aus einem Teardown: nur die erste Meldung wird zum `Exit` (7). Eine zweite im selben Abbau ergäbe eine
+    BaseExceptionGroup und Exit 1; sie wird nur ausgegeben (und steht in MESSUNG)."""
+    if _ABBAU_GEMELDET:
+        print(f"weitere BLOCKED-Meldung im Abbau: {text}")
+        return
+    _ABBAU_GEMELDET.append(text)
+    blockiert(text)
+
+
 def _taskkill(*args):
     """Ein `taskkill`-Aufruf; Zeitüberschreitung oder Fehler beim Start dürfen das Beenden der übrigen Prozesse nicht stoppen."""
     try:
@@ -154,7 +169,7 @@ def beende_baum(pid: int, gesehen: dict | None = None) -> list:
         try:
             jetzt = alle_prozesse()
         except OSError:
-            return list(baum.items())  # nicht prüfbar: nicht als beendet melden
+            return list(baum.items()) or [(pid, "unbekannt")]  # nicht prüfbar: nie „alles weg“ melden, auch ohne bekannten Baum
         return [(p, e) for p, e in baum.items() if p in jetzt and jetzt[p][1] == e]  # gleiche pid UND gleicher Name
 
     _taskkill("/PID", str(pid), "/T")
@@ -183,6 +198,27 @@ def port_frei(port: int) -> bool:
     return True
 
 
+def _startzeit(pid: int) -> str:
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {int(pid)}).StartTime.ToString('s')"],
+                           capture_output=True, text=True, timeout=30)
+        return r.stdout.strip() or "unbekannt"
+    except (subprocess.TimeoutExpired, OSError):
+        return "unbekannt"
+
+
+def pruefe_fremde_workerd(prozesse=None):
+    """Lebt vor dem Start schon ein `workerd.exe`, ist er nicht von diesem Lauf: BLOCKED mit PID und Startzeit, er wird nicht beendet."""
+    try:
+        prozesse = alle_prozesse() if prozesse is None else prozesse
+    except OSError as x:
+        blockiert(f"Prozessliste nicht lesbar, die Vorprüfung auf fremde workerd.exe geht nicht: {x}")
+    fremd = [pid for pid, (_, exe) in prozesse.items() if exe.lower() == "workerd.exe"]
+    if fremd:
+        blockiert("vor dem Lauf lebt schon workerd.exe (nicht von diesem Lauf, nichts beendet): "
+                  + ", ".join(f"PID {pid} seit {_startzeit(pid)}" for pid in fremd))
+
+
 def lan_ip():
     """Eigene Adresse im Heimnetz, ohne Paket (UDP-connect wählt nur die Route); None ohne Netz."""
     try:
@@ -200,7 +236,7 @@ class Waechter:
     def __init__(self, wurzel: int, bei_alarm=None, takt_s: float = 1.0):
         self.wurzel, self._alarm, self._takt = wurzel, bei_alarm, takt_s
         self.pruefungen, self.gegenstellen, self.fremd, self.baum = 0, set(), [], {}
-        self.fehler, self.fehler_folge, self.blind = None, 0, False
+        self.fehler, self.fehler_folge, self.blind, self._blind_text = None, 0, False, None
         self._stop = threading.Event()
         self._faden = threading.Thread(target=self._lauf, daemon=True)
 
@@ -217,7 +253,9 @@ class Waechter:
             except Exception as x:  # ein kaputter Aufruf darf den Wächter nicht still beenden
                 self.fehler, self.fehler_folge = repr(x), self.fehler_folge + 1
                 if self.fehler_folge == FEHLER_MAX:  # Ruling A3.2-R3: ein blinder Wächter ist kein Schutz, also BLOCKED
-                    self.blind = True
+                    self.blind = True  # Zahl, Fehler und Zeit werden jetzt eingefroren: der Text bleibt für Alarm und Bericht gleich
+                    self._blind_text = (f"Wächter blind, {self.fehler_folge} Prüfungen in Folge fehlgeschlagen: {self.fehler} "
+                                        f"(um {datetime.now().astimezone().isoformat(timespec='seconds')})")
                     if self._alarm is not None:
                         self._alarm(self)
 
@@ -226,9 +264,7 @@ class Waechter:
         if self.fremd:
             a, port, zeit, prozess, zustand = self.fremd[0]
             return f"fremde Gegenstelle {a}:{port} um {zeit} ({prozess}, {zustand})"
-        if self.blind:
-            return f"Wächter blind, {self.fehler_folge} Prüfungen in Folge fehlgeschlagen: {self.fehler}"
-        return None
+        return self._blind_text if self.blind else None
 
     def pruefe(self):
         baum = prozessbaum(self.wurzel)
@@ -283,6 +319,11 @@ def _warte_auf_pruefungen(w: Waechter, wie_viele=3, frist_s=30):
     while w.pruefungen < ziel and time.monotonic() < ende:
         time.sleep(0.2)
     assert w.pruefungen >= ziel, f"Wächter prüft nicht (Fehler: {w.fehler})"
+
+
+def meldung_vollstaendig(meldung: str, ip: str, port: int) -> bool:
+    """Adresse, Port und Zeit müssen im selben Satzteil stehen (nicht irgendeine Ziffer irgendwo)."""
+    return bool(re.match(rf"BLOCKED: fremde Gegenstelle {re.escape(ip)}:{port} um \d{{4}}-\d\d-\d\dT\d\d:\d\d:\d\d", meldung))
 
 
 def selbsttest_waechter(ordner: Path) -> dict:
@@ -386,7 +427,7 @@ def selbsttest_aufraeumen(ordner: Path) -> dict:
     try:
         warf = None
         try:
-            with mock.patch.dict(globals(), {"alle_prozesse": toolhelp_kaputt}):
+            with mock.patch.object(MODUL, "alle_prozesse", toolhelp_kaputt):
                 beende_baum(p.pid)
         except Exception as x:
             warf = repr(x)
@@ -426,12 +467,15 @@ def selbsttest_aufraeumen(ordner: Path) -> dict:
         raise OSError("netstat nicht lesbar")
     w = Waechter(p.pid, bei_alarm=alarm_blind, takt_s=0.2).starte()
     try:
-        with mock.patch.dict(globals(), {"tcp_verbindungen": netstat_kaputt}):
+        with mock.patch.object(MODUL, "tcp_verbindungen", netstat_kaputt):
             ende = time.monotonic() + 20
             while not alarme and time.monotonic() < ende:
                 time.sleep(0.1)
+            erste = w.problem()
+            time.sleep(0.8)  # der Wächter-Faden scheitert weiter: Zahl und Zeit im Text dürfen sich nicht mehr ändern
+            eingefroren = bool(erste) and w.problem() == erste
         erg["blinder_waechter"] = {"alarme": len(alarme), "problem": w.problem(), "folge": w.fehler_folge,
-                                   "baum_danach": prozessbaum(p.pid)}
+                                   "baum_danach": prozessbaum(p.pid), "eingefroren": eingefroren}
     finally:
         w.stoppe()
         beende_baum(p.pid, w.baum)
@@ -449,7 +493,7 @@ def selbsttest_aufraeumen(ordner: Path) -> dict:
                 w.warte_bereit(5)
             meldung = ex.value.msg
             erg["treffer_beim_start"] = {"blocked": meldung.startswith("BLOCKED: fremde Gegenstelle"), "adresse": ip in meldung,
-                                         "zeit": " um " in meldung, "port": any(t.isdigit() for t in meldung.replace(":", " ").split()),
+                                         "meldung_vollstaendig": meldung_vollstaendig(meldung, ip, w.waechter.fremd[0][1]),
                                          "baum_danach": prozessbaum(p.pid)}
         finally:
             del ALLE_WAECHTER[n:]  # der absichtliche Treffer darf spätere Starts und Tests nicht blockieren
@@ -459,17 +503,42 @@ def selbsttest_aufraeumen(ordner: Path) -> dict:
             beende_baum(p.pid)
             p.stdout.close()
     # Fall 8: Eine cf.json vor dem Lauf ergibt BLOCKED (wird gelöscht, aber nicht still), auch vor jedem wrangler-Start.
+    erg.update(_fall_cf(ordner))
+    # Fall 9: Ein Abbruch (KeyboardInterrupt) mitten in `stoppe`: `proc` und `laeuft` bleiben, der Baum gilt als unbeendet.
+    p, _ = _harmloser_prozess(ordner, "127.0.0.1", "127.0.0.1")
+    w = Wrangler(ordner, {}, 0, 0)
+    w.proc, w.waechter, Wrangler.laeuft = p, None, True
+    try:
+        abgebrochen = False
+        with mock.patch.object(MODUL, "beende_baum", side_effect=KeyboardInterrupt):
+            try:
+                w.stoppe()
+            except KeyboardInterrupt:
+                abgebrochen = True
+        erg["stoppe_abbruch"] = {"abgebrochen": abgebrochen, "proc_gesetzt": w.proc is not None, "laeuft": Wrangler.laeuft}
+    finally:
+        Wrangler.laeuft = False
+        beende_baum(p.pid)
+        p.stdout.close()
+    return erg
+
+
+def _fall_cf(ordner: Path) -> dict:
+    """Fall 8. Nur der eigene Ordner wird durchsucht (`finde_cf_json` ersetzt): eine echte cf.json an einem echten Ort
+    würde sonst das Ergebnis verfälschen und ungewollt gelöscht (der echte Lauf prüft die echten Orte selbst)."""
+    erg = {}
     cf_ordner = ordner / "cf-vorab"
     cf_ordner.mkdir()
     cf = cf_ordner / "cf.json"
     cf.write_text("{}", encoding="utf-8")
-    with pytest.raises(pytest.exit.Exception) as ex:
-        pruefe_vor_dem_lauf(extra=[cf_ordner])
-    erg["cf_vor_dem_lauf"] = {"blocked": ex.value.msg.startswith("BLOCKED"), "geloescht": not cf.exists()}
-    cf.write_text("{}", encoding="utf-8")
-    w = Wrangler(cf_ordner, {}, 0, 0)  # `starte` prüft den eigenen Ordner, bevor ein Prozess entsteht
-    with pytest.raises(pytest.exit.Exception) as ex:
-        w.starte()
+    with mock.patch.object(MODUL, "finde_cf_json", return_value=[]):
+        with pytest.raises(pytest.exit.Exception) as ex:
+            pruefe_vor_dem_lauf(extra=[cf_ordner])
+        erg["cf_vor_dem_lauf"] = {"blocked": ex.value.msg.startswith("BLOCKED"), "geloescht": not cf.exists()}
+        cf.write_text("{}", encoding="utf-8")
+        w = Wrangler(cf_ordner, {}, 0, 0)  # `starte` prüft den eigenen Ordner, bevor ein Prozess entsteht
+        with pytest.raises(pytest.exit.Exception) as ex:
+            w.starte()
     erg["cf_vor_start"] = {"blocked": ex.value.msg.startswith("BLOCKED"), "geloescht": not cf.exists(), "proc": w.proc,
                            "laeuft": Wrangler.laeuft}
     return erg
@@ -478,6 +547,7 @@ def selbsttest_aufraeumen(ordner: Path) -> dict:
 @pytest.fixture(scope="session")
 def waechter_geprueft(tmp_path_factory):
     pruefe_vor_dem_lauf()  # zuerst: eine cf.json vor dem Lauf ergibt BLOCKED, bevor irgendetwas sie löschen kann
+    pruefe_fremde_workerd()  # ebenso ein fremder workerd.exe (nichts davon wird beendet)
     ordner = tmp_path_factory.mktemp("waechter")
     return {**selbsttest_waechter(ordner), "aufraeumen": selbsttest_aufraeumen(ordner)}
 
@@ -497,8 +567,8 @@ def test_waechter_schlaegt_bei_fremder_gegenstelle_an(waechter_geprueft):
     assert e["fremd"]["baum_nach_alarm"] == {}, "der Alarm muss den Baum über den Rückruf beenden"
 
 
-def test_aufraeumen_bei_fehlschlag_an_harmlosen_prozessen(waechter_geprueft):
-    a = waechter_geprueft["aufraeumen"]
+def pruefe_aufraeumen(a: dict):
+    """Die Zusicherungen zu den Aufräum-Selbsttests. Auch `umgebung` ruft sie vor dem wrangler-Start auf (A4.4 (a))."""
     assert a["waechter_start_wirft"] == {"baum_danach": {}, "laeuft": False, "proc": None, "neue_waechter": 0}, a
     w = a["wurzel_tot"]
     assert w["enkel"] >= 1 and w["enkel_lebten_vorher"] >= 1, "der Test braucht einen lebenden Enkel bei toter Wurzel"
@@ -508,11 +578,133 @@ def test_aufraeumen_bei_fehlschlag_an_harmlosen_prozessen(waechter_geprueft):
     assert a["taskkill_timeout"] == {"warf": None, "uebrig": [], "baum_danach": {}}, a
     b = a["blinder_waechter"]
     assert b["alarme"] == 1 and "blind" in b["problem"] and b["folge"] >= 3 and b["baum_danach"] == {}, a
+    assert b["eingefroren"], a
     if "treffer_beim_start" in a:  # ohne Heimnetz-Adresse nicht prüfbar (wie der Alarm-Test)
         assert all(v for k, v in a["treffer_beim_start"].items() if k != "baum_danach"), a
         assert a["treffer_beim_start"]["baum_danach"] == {}, a
     assert a["cf_vor_dem_lauf"] == {"blocked": True, "geloescht": True}, a
     assert a["cf_vor_start"] == {"blocked": True, "geloescht": True, "proc": None, "laeuft": False}, a
+    assert a["stoppe_abbruch"] == {"abgebrochen": True, "proc_gesetzt": True, "laeuft": True}, a
+
+
+def test_aufraeumen_bei_fehlschlag_an_harmlosen_prozessen(waechter_geprueft):
+    pruefe_aufraeumen(waechter_geprueft["aufraeumen"])
+
+
+# =============================== Selbsttests zu den Nacharbeiten A4.4 (harmlose Prozesse, kein wrangler) ===============================
+def test_beende_baum_meldet_bei_kaputtem_toolhelp_nicht_alles_weg(tmp_path):  # NP2-M1
+    p, _ = _harmloser_prozess(tmp_path, "127.0.0.1", "127.0.0.1")
+    try:
+        with mock.patch.object(MODUL, "alle_prozesse", side_effect=OSError("kaputt")), mock.patch.object(MODUL, "_taskkill"):
+            rest = beende_baum(p.pid)  # kein Baum bekannt, nichts prüfbar, der Prozess lebt absichtlich weiter
+        assert rest == [(p.pid, "unbekannt")], rest
+    finally:
+        beende_baum(p.pid)
+        p.stdout.close()
+
+
+def test_zwei_blockiert_im_selben_abbau_geben_exit_7(tmp_path):  # NP2-M2
+    """Echter pytest-Lauf in einem Unterprozess: Wächter mit Treffer, dann Abbau der Fixture `netz_waechter_meldet_nichts`
+    und `_schlussbericht` im selben Teardown. Erwartet: Exit 7, genau eine BLOCKED-Meldung, keine ExceptionGroup."""
+    (tmp_path / "test_zwei.py").write_text(f"""
+import sys, types
+sys.path.insert(0, {str(Path(__file__).parent)!r})
+import pytest
+import test_e2e_lokal as e
+from test_e2e_lokal import netz_waechter_meldet_nichts
+e.TEST_CA_ORDNER = __import__("pathlib").Path({str(tmp_path)!r})
+e.finde_cf_json = lambda: []  # nie echte cf.json-Orte durchsuchen oder löschen (wie in `_fall_cf`)
+
+@pytest.fixture(scope="module")
+def umg():
+    w = e.Waechter(0)
+    w.fremd = [("203.0.113.9", 443, "2027-03-01T07:00:00+01:00", "node.exe", "ESTABLISHED")]
+    e.ALLE_WAECHTER.append(w)
+    yield types.SimpleNamespace(wrangler=types.SimpleNamespace(ordner=__import__("pathlib").Path({str(tmp_path / "arbeit")!r}), proc=None))
+    e._schlussbericht(types.SimpleNamespace(wrangler=types.SimpleNamespace(ordner=__import__("pathlib").Path({str(tmp_path / "arbeit")!r}), proc=None)), {{}}, [])
+
+def test_x(umg):
+    pass
+""", encoding="utf-8", newline="\n")
+    (tmp_path / "leer.ini").write_text("[pytest]\n", encoding="utf-8")
+    (tmp_path / "arbeit").mkdir()  # eigener Arbeitsordner des Unterprozesses, getrennt vom Platzhalter
+    echt = tmp_path / "echter-ort"  # Platzhalter für einen echten cf.json-Ort: `finde_cf_json` liest MINIFLARE_CACHE_DIR
+    echt.mkdir()
+    (echt / "cf.json").write_text("{}", encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(PI), "PYTEST_ADDOPTS": "", "MINIFLARE_CACHE_DIR": str(echt)}
+    r = subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-c", str(tmp_path / "leer.ini"), "test_zwei.py", "-q"],
+                       cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    text = r.stdout + r.stderr
+    assert (echt / "cf.json").exists(), "der Unterprozess hat einen echten cf.json-Ort durchsucht und still gelöscht (D-78 Punkt 4)"
+    assert r.returncode == BLOCKED_EXIT_CODE and "ExceptionGroup" not in text and text.count("BLOCKED: fremde Gegenstelle") == 1, (r.returncode, text[-1500:])
+
+
+def test_blinder_waechter_friert_text_ein():  # NP2-M3
+    w = Waechter(os.getpid(), takt_s=0.05)
+    with mock.patch.object(Waechter, "pruefe", side_effect=OSError("netstat nicht lesbar")):
+        w._faden.start()
+        try:
+            ende = time.monotonic() + 10
+            while not w.problem() and time.monotonic() < ende:
+                time.sleep(0.02)
+            erste = w.problem()
+            time.sleep(0.6)
+            assert erste and "blind" in erste and w.problem() == erste, (erste, w.problem())
+        finally:
+            w.stoppe()
+
+
+def test_meldung_vollstaendig_ist_nicht_immer_wahr():  # NP2-M4
+    ok = "BLOCKED: fremde Gegenstelle 192.0.2.5:5555 um 2027-03-01T07:00:00+01:00 (python.exe, ESTABLISHED)"
+    assert meldung_vollstaendig(ok, "192.0.2.5", 5555)
+    assert not meldung_vollstaendig(ok.replace(":5555", ":9999"), "192.0.2.5", 5555), "falscher Port"
+    assert not meldung_vollstaendig(ok.replace("192.0.2.5:5555", "192.0.2.5"), "192.0.2.5", 5555), "kein Port"
+    assert not meldung_vollstaendig(ok.replace("2027-03-01T07:00:00+01:00", "gleich"), "192.0.2.5", 5555), "keine Zeit"
+    assert not meldung_vollstaendig(ok.replace("192.0.2.5", "192.0.2.6"), "192.0.2.5", 5555), "falsche Adresse"
+
+
+def test_cf_selbsttest_beruehrt_keine_echten_orte(tmp_path):  # NP2-M4
+    echt = tmp_path / "echt"
+    echt.mkdir()
+    (echt / "cf.json").write_text("{}", encoding="utf-8")
+    with mock.patch.object(MODUL, "finde_cf_json", return_value=[echt / "cf.json"]):
+        erg = _fall_cf(tmp_path)
+    assert (echt / "cf.json").exists(), "Fall 8 hat einen echten Ort durchsucht und gelöscht"
+    assert erg["cf_vor_dem_lauf"] == {"blocked": True, "geloescht": True}
+
+
+_GUTER_AUFRAEUMEN = {
+    "waechter_start_wirft": {"baum_danach": {}, "laeuft": False, "proc": None, "neue_waechter": 0},
+    "wurzel_tot": {"enkel": 1, "enkel_lebten_vorher": 1, "uebrig": [], "enkel_danach": []},
+    "stoppe_ohne_waechter": {"baum_danach": {}, "laeuft": False, "proc": None, "uebrig": []},
+    "toolhelp_wirft": {"warf": None, "baum_danach": {}}, "taskkill_timeout": {"warf": None, "uebrig": [], "baum_danach": {}},
+    "blinder_waechter": {"alarme": 1, "problem": "Wächter blind", "folge": 3, "baum_danach": {}, "eingefroren": True},
+    "cf_vor_dem_lauf": {"blocked": True, "geloescht": True},
+    "cf_vor_start": {"blocked": True, "geloescht": True, "proc": None, "laeuft": False},
+    "stoppe_abbruch": {"abgebrochen": True, "proc_gesetzt": True, "laeuft": True}}
+
+
+def test_umgebung_startet_wrangler_nicht_bei_fehlwerten(tmp_path_factory, tmp_path):  # (a)
+    pruefe_aufraeumen(_GUTER_AUFRAEUMEN)
+    kaputt = {**_GUTER_AUFRAEUMEN, "toolhelp_wirft": {"warf": None, "baum_danach": {1: "x.exe"}}}
+    with pytest.raises(AssertionError):
+        pruefe_aufraeumen(kaputt)
+    geprueft = {"lokal": {"fremd": []}, "fremd": {"alarme": 1, "baum_nach_alarm": {}}, "aufraeumen": kaputt}
+    erzeuger = umgebung._get_wrapped_function()
+    with mock.patch.object(Wrangler, "starte", side_effect=RuntimeError("wrangler wäre gestartet")), \
+            mock.patch.object(MODUL, "TEST_CA_ORDNER", tmp_path):
+        with pytest.raises(AssertionError):
+            next(erzeuger(geprueft, tmp_path_factory))
+
+
+def test_fremder_workerd_ergibt_blocked_ohne_ihn_zu_beenden():  # (c)
+    fremd = {5: (1, "python.exe"), 4242: (1, "workerd.exe")}
+    with mock.patch.object(MODUL, "_taskkill") as tk, mock.patch.object(MODUL, "_startzeit", return_value="2027-03-01T07:00:00"):
+        with pytest.raises(pytest.exit.Exception) as ex:
+            pruefe_fremde_workerd(fremd)
+        pruefe_fremde_workerd({5: (1, "python.exe")})  # kein workerd: kein Abbruch
+    assert ex.value.msg.startswith("BLOCKED") and "4242" in ex.value.msg and "2027-03-01T07:00:00" in ex.value.msg, ex.value.msg
+    tk.assert_not_called()
 
 
 # =============================== Test-CA, wrangler, Pi-Programm, Browser ===============================
@@ -592,6 +784,7 @@ class Wrangler:
             if w.problem():
                 blockiert(f"ein Wächter hatte einen Treffer, wrangler startet nicht mehr: {w.problem()}")
         pruefe_vor_dem_lauf(extra=[self.ordner])
+        pruefe_fremde_workerd()
         assert port_frei(self.port) and port_frei(self.inspector)
         Wrangler.laeuft = True
         self.nr += 1
@@ -664,17 +857,17 @@ class Wrangler:
         if self.proc is None:
             return self.letzter
         w = self.waechter
+        # Bricht etwas ab (auch KeyboardInterrupt), bleiben `proc` und `laeuft` gesetzt: der Baum kann noch leben, der nächste
+        # `stoppe`-Aufruf (Teardown) beendet ihn, und `_schlussbericht` meldet sonst BLOCKED.
+        if w:
+            w.stoppe()
+        uebrig = beende_baum(self.proc.pid, w.baum if w else {})
         try:
-            if w:
-                w.stoppe()
-            uebrig = beende_baum(self.proc.pid, w.baum if w else {})
-            try:
-                self.proc.wait(10)
-            except subprocess.TimeoutExpired:
-                pass
-        finally:
-            self.proc = None
-            Wrangler.laeuft = False
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            pass
+        self.proc = None
+        Wrangler.laeuft = False
         self.letzter = {"nr": self.nr, "pruefungen": w.pruefungen if w else 0, "gegenstellen": sorted(w.gegenstellen) if w else [],
                         "fremd": w.fremd if w else [], "baum": sorted(set(w.baum.values())) if w else [], "uebrig": uebrig,
                         "port_frei": port_frei(self.port), "inspector_frei": port_frei(self.inspector),
@@ -816,6 +1009,7 @@ def umgebung(waechter_geprueft, tmp_path_factory):
     """Startet in dieser Reihenfolge: Test-CA, wrangler (mit Wächter), Pi-Programm, Browser. Räumt in jedem Fall alles auf."""
     assert waechter_geprueft["lokal"]["fremd"] == [] and waechter_geprueft["fremd"]["alarme"] >= 1  # Wächter vorher geprüft
     assert waechter_geprueft["fremd"]["baum_nach_alarm"] == {} and waechter_geprueft["aufraeumen"]  # ebenso das Aufräumen
+    pruefe_aufraeumen(waechter_geprueft["aufraeumen"])  # Fehlwerte halten wrangler auf, nicht nur werfende Fälle
     umg = Umgebung()
     ordner = tmp_path_factory.mktemp("e2e")
     vorher = loesche_cf_json_und_melde()
@@ -880,7 +1074,7 @@ def _schlussbericht(umg, bericht: dict, probleme: list):
     except OSError:
         pass
     if probleme:
-        blockiert("; ".join(probleme))
+        blockiere_im_abbau("; ".join(probleme))
 
 
 @pytest.fixture(autouse=True)
@@ -889,7 +1083,8 @@ def netz_waechter_meldet_nichts():
     yield
     for w in ALLE_WAECHTER:
         if w.problem():
-            blockiert(w.problem())
+            blockiere_im_abbau(w.problem())
+            return
         assert w.fehler is None, f"Wächter-Fehler: {w.fehler}"
 
 
