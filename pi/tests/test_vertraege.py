@@ -12,7 +12,8 @@ ANZEIGE = sorted(VERTRAG.glob("anzeige_*.json"))
 
 def test_alle_ansichten_haben_ein_beispiel():
     namen = {p.stem[len("anzeige_"):] for p in ANZEIGE}
-    assert {a.name.lower() for a in Ansicht} | {"veraltet", "zwei_warnungen", "warnung_plan_b"} <= namen
+    assert {a.name.lower() for a in Ansicht} | {"veraltet", "zwei_warnungen", "warnung_plan_b",
+                                                "warnung_keine_verbindung"} <= namen
 
 
 @pytest.mark.parametrize("pfad", ANZEIGE, ids=lambda p: p.stem)
@@ -20,7 +21,7 @@ def test_vertragsbeispiele_passen(pfad, anzeige_vertrag, lade_fixture):
     daten = lade_fixture("vertrag/" + pfad.name)
     anzeige_vertrag(daten)
     name = pfad.stem[len("anzeige_"):]
-    if name not in ("veraltet", "zwei_warnungen", "warnung_plan_b"):
+    if name not in ("veraltet", "zwei_warnungen", "warnung_plan_b", "warnung_keine_verbindung"):
         assert daten["ansicht"].lower() == name
     if name == "veraltet":
         assert daten["frische"]["veraltet"] is True and daten["frische"]["text"]
@@ -31,6 +32,10 @@ def test_vertragsbeispiele_passen(pfad, anzeige_vertrag, lade_fixture):
         w = daten["warnung"]
         assert daten["ansicht"] == "WARNUNG" and w["plan_b_aktiv"] is True
         assert "AUSFALL" not in {a["status"] for a in w["plan"]["abschnitte"]} and "Plan B" in w["text"]
+    if name == "warnung_keine_verbindung":  # Plan A bekannt geplatzt, kein Plan B (Rulings A4.4-R25, R28)
+        w = daten["warnung"]
+        assert daten["ansicht"] == "WARNUNG" and w["keine_verbindung"] is True and w["plan_b_aktiv"] is False
+        assert "keine Ersatzverbindung" in w["text"]
     if name == "abfahrten":
         assert daten["abfahrten"]["filter_text"] is None  # Beispiel listet Züge und Busse
     if name == "zwei_warnungen":
@@ -50,6 +55,20 @@ def test_vertragspruefung_lehnt_fehler_ab(anzeige_vertrag, lade_fixture):
         d = json.loads(json.dumps(gut))
         aendere(d)
         with pytest.raises(AssertionError, match=text):
+            anzeige_vertrag(d)
+
+
+def test_vertragspruefung_warnung_countdown_fehlt_nur_ohne_verbindung(anzeige_vertrag, lade_fixture):  # R25, R28
+    for name, aendere in [
+        ("warnung", lambda w: w.pop("keine_verbindung")),
+        ("warnung", lambda w: w.update(keine_verbindung="nein")),
+        ("warnung", lambda w: w.update(los_in_min=None, losgehen=None)),  # ohne Countdown, aber mit Verbindung
+        ("warnung_keine_verbindung", lambda w: w.update(los_in_min=15, losgehen="12:09")),  # Countdown ohne Verbindung
+        ("warnung_plan_b", lambda w: w.update(keine_verbindung=True, los_in_min=None, losgehen=None)),  # und Plan B
+    ]:
+        d = lade_fixture(f"vertrag/anzeige_{name}.json")
+        aendere(d["warnung"])
+        with pytest.raises(AssertionError, match="warnung"):
             anzeige_vertrag(d)
 
 
@@ -213,7 +232,9 @@ def test_losgehen_ist_erste_abfahrt_minus_fussweg(pfad, lade_fixture):
     for w, plan in _alle_plaene(d):
         erste = next(a for a in plan["abschnitte"] if a["art"] != "fuss")
         assert _min(plan["losgehen"]) == _min(erste["ab"]) - 8, pfad.name
-        if w:
+        if w and w["keine_verbindung"]:  # Plan A geplatzt, kein Plan B: kein Countdown (Rulings A4.4-R25, R28)
+            assert (w["losgehen"], w["los_in_min"], w["plan_b_aktiv"]) == (None, None, False), pfad.name
+        elif w:
             assert w["losgehen"] == plan["losgehen"]
             assert w["los_in_min"] == _min(w["losgehen"]) - _min(d["uhr"]["zeit"]), pfad.name
             if w["plan_b_aktiv"]:

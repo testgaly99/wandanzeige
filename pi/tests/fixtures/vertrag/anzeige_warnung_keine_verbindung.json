@@ -1,0 +1,95 @@
+{
+  "ansicht": "WARNUNG",
+  "uhr": {
+    "zeit": "11:54",
+    "datum": "Montag, 1. März"
+  },
+  "frische": {
+    "stand": "11:54",
+    "veraltet": false,
+    "text": null
+  },
+  "hinweis": null,
+  "widgets": [
+    {
+      "art": "uhr",
+      "groesse": "gross",
+      "daten": {}
+    },
+    {
+      "art": "kalender",
+      "groesse": "mittel",
+      "daten": {
+        "termine": [
+          {
+            "farbe": "#4a90d9",
+            "titel": "Zahnarzt",
+            "tag": "heute",
+            "zeit": "08:00"
+          },
+          {
+            "farbe": "#d98a4a",
+            "titel": "Müll rausstellen",
+            "tag": "morgen",
+            "zeit": null
+          }
+        ]
+      }
+    },
+    {
+      "art": "todos",
+      "groesse": "mittel",
+      "daten": {
+        "aufgaben": [
+          {
+            "titel": "Paket abholen",
+            "faellig": "heute"
+          },
+          {
+            "titel": "Blumen gießen",
+            "faellig": null
+          }
+        ]
+      }
+    }
+  ],
+  "abfahrten": null,
+  "route": null,
+  "warnung": {
+    "los_in_min": null,
+    "losgehen": null,
+    "plan": {
+      "losgehen": "12:09",
+      "abschnitte": [
+        {
+          "art": "zug",
+          "linie": "S9",
+          "von": "Musterhausen",
+          "nach": "Beispielstadt",
+          "ab": "12:17",
+          "an": "12:41",
+          "status": "AUSFALL",
+          "status_text": "fällt aus"
+        },
+        {
+          "art": "bus",
+          "linie": "999",
+          "von": "Beispielstadt",
+          "nach": "Testdorf",
+          "ab": "12:50",
+          "an": "13:05",
+          "status": "VERSPAETET",
+          "status_text": "+3"
+        }
+      ]
+    },
+    "plan_b_aktiv": false,
+    "keine_verbindung": true,
+    "text": "Die S9 um 12:17 fällt aus. Es gibt gerade keine Ersatzverbindung.",
+    "danach": [],
+    "quelle": "Verbindungsdaten: Transitous – transitous.org/sources"
+  },
+  "auswahl": null,
+  "qr": null,
+  "code": null
+}

@@ -880,13 +880,22 @@ class Kern:
         def in_min(t):
             return max(0, int((_u(t) - _u(_min(jetzt))).total_seconds() // 60))
         danach = [f"danach: {_fahrten(x.verbindung)[0].linie or 'Fahrt'} um {_hm(_fahrten(x.verbindung)[0].ab_ist or _fahrten(x.verbindung)[0].ab_soll)}, "
-                  f"los in {in_min(losgehzeit(x.verbindung, fuss))} Min."
+                  + ("keine Verbindung." if "KEINE_VERBINDUNG" in x.gemeldet  # auch hier nie „los in“ (R18, R30)
+                     else f"los in {in_min(losgehzeit(x.verbindung, fuss))} Min.")
                   for x in sorted((x for x in self.fahrten if x is not f and "ENDE" not in x.gemeldet
                                    and self._bevor(x, jetzt)),
                                   key=lambda x: _u(losgehzeit(x.verbindung, fuss)))[:3]]
-        return {"los_in_min": in_min(los), "losgehen": _hm(los), "plan": self._plan(f.verbindung),
-                "plan_b_aktiv": any(k.startswith("PLAN_B:") for k in f.gemeldet) and "KEINE_VERBINDUNG" not in f.gemeldet,
-                "text": self.warntexte.get(f.id) or f"Geh um {_hm(los)} los.", "danach": danach, "quelle": QUELLE_TEXT}
+        # Plan A bekannt geplatzt, kein Plan B: kein Countdown, nie „geh los“ (R18, R28). Die Marke reicht: Ohne Verbindung
+        # (feste Ankunftsfahrt) gibt es keine Warnansicht, und im HEIL1-Fenster (erste heile Antwort nach der Panne) steht
+        # sie gewollt noch bis zu einer Abfrage lang, obwohl die Fahrt wieder fährt (R3, warnungen.bewerte).
+        keine_verbindung = "KEINE_VERBINDUNG" in f.gemeldet
+        plan_b = any(k.startswith("PLAN_B:") for k in f.gemeldet) and not keine_verbindung
+        return {"los_in_min": None if keine_verbindung else in_min(los),
+                "losgehen": None if keine_verbindung else _hm(los), "plan": self._plan(f.verbindung),
+                "plan_b_aktiv": plan_b, "keine_verbindung": keine_verbindung,
+                "text": self.warntexte.get(f.id) or ("Keine Verbindung, bitte selbst prüfen." if keine_verbindung
+                                                     else f"Geh um {_hm(los)} los."),
+                "danach": danach, "quelle": QUELLE_TEXT}
 
     def _route_block(self) -> dict:
         rt = self.route

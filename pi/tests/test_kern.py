@@ -1220,6 +1220,110 @@ def test_plan_b_offen_quelle_tot_zur_warnzeit_wand_zeigt_plan_b(tmp_path, anzeig
     assert warnmeldungen(a) == [text]  # nach der Erholung nicht noch einmal
 
 
+@pytest.mark.parametrize("quelle_tot", [False, True], ids=["live", "quelle_tot"])
+def test_bekannter_ausfall_ohne_plan_b_kein_countdown_gegenprobe_mit_plan_b(tmp_path, anzeige_vertrag,
+                                                                            quelle_tot):  # A4.4-R25, R28
+    a = route_gestartet(tmp_path)
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True)))  # bekannt vor der Warnzeit, kein Plan B
+    taktet(a, hm(11, 30, 30), hm(11, 50), 60)
+    if quelle_tot:  # Pfad (a) der Korrekturrunde 2, sonst der Live-Pfad über `_ersatz`
+        a.sitz.antworte(PLAN, status=500)
+    taktet(a, hm(11, 51), hm(11, 58), 60)
+    text = "Die S9 um 12:17 fällt aus. " + ("Gerade keine aktuellen Daten für eine Alternative, bitte selbst prüfen."
+                                           if quelle_tot else "Es gibt gerade keine Ersatzverbindung.")
+    d = a.kern.anzeige_daten(hm(11, 58))
+    anzeige_vertrag(d)
+    w = d["warnung"]
+    assert (d["ansicht"], w["text"], w["plan_b_aktiv"]) == ("WARNUNG", text, False)
+    assert (w["los_in_min"], w["losgehen"], w["keine_verbindung"]) == (None, None, True)  # kein „Los in … Min“
+    # Gegenprobe: derselbe Ausfall, jetzt mit Plan B, zeigt wieder einen Countdown
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True), itin("12:37", trip="t2")))
+    taktet(a, hm(11, 59), hm(12, 5), 60)
+    g = a.kern.fahrten[0].gemeldet
+    assert "KEINE_VERBINDUNG" not in g and any(k.startswith("PLAN_B:") for k in g)
+    d = a.kern.anzeige_daten(hm(12, 5))
+    anzeige_vertrag(d)
+    w = d["warnung"]
+    assert (w["plan_b_aktiv"], w["keine_verbindung"], w["losgehen"], w["los_in_min"]) == (True, False, "12:29", 24)
+
+
+def _bus_faellt_aus():
+    d = itin_umstieg("12:17")
+    d["legs"][2]["cancelled"] = True  # nur der Bus 999 um 12:45 fällt aus, die S9 fährt
+    return d
+
+
+@pytest.mark.parametrize("antwort,grund", [
+    (lambda: plan_antwort(_bus_faellt_aus()), "Der Bus 999 um 12:45 fällt aus."),
+    (lambda: plan_antwort(itin("12:37", trip="t2", ausfall=True)), "Die S9 um 12:17 wird nicht mehr angeboten."),
+], ids=["spaetere_fahrt_faellt_aus", "nicht_mehr_angeboten"])
+def test_plan_a_geplatzt_erste_fahrt_faehrt_trotzdem_kein_countdown(tmp_path, anzeige_vertrag, antwort, grund):  # R28
+    a = mit_plan(tmp_path, itin_umstieg("12:17"))
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
+    assert a.kern.starte_route(hm(11, 30)) is True
+    a.sitz.antworte(PLAN, json=antwort())  # kein Plan B
+    taktet(a, hm(11, 30, 30), hm(11, 58), 60)
+    d = a.kern.anzeige_daten(hm(11, 58))
+    anzeige_vertrag(d)
+    w = d["warnung"]
+    assert w["text"] == f"{grund} Es gibt gerade keine Ersatzverbindung."  # Band-Text aus `warntexte`
+    assert (w["keine_verbindung"], w["los_in_min"], w["losgehen"], w["plan_b_aktiv"]) == (True, None, None, False)
+    assert w["plan"]["abschnitte"][1]["status"] == "PUENKTLICH"  # die S9 selbst fährt
+
+
+def test_danach_zeile_ohne_verbindung_nennt_keine_minuten(tmp_path, anzeige_vertrag):  # R30 I1
+    a = mit_plan(tmp_path, itin("12:17"), itin("12:27", trip="t2"))
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
+    assert a.kern.starte_route(hm(11, 30)) is True  # S9 12:17, los 12:09
+    r(a.kern.frage_route(Ort("Musterhausen Ost", 50.2, 10.2, "syn_stop_o"), hm(12, 55), True, True, hm(11, 31)))
+    assert a.kern.starte_route(hm(11, 31)) is True  # S9 12:27, los 12:19
+    taktet(a, hm(11, 57), hm(11, 57))
+    assert a.kern.anzeige_daten(hm(11, 57, 5))["warnung"]["danach"] == ["danach: S9 um 12:27, los in 22 Min."]
+    zweite = next(x for x in a.kern.fahrten if "WARNUNG_START" not in x.gemeldet)
+    zweite.gemeldet |= {"KEINE_VERBINDUNG", "WARNUNG_START"}  # ihr Plan A ist geplatzt, kein Plan B
+    d = a.kern.anzeige_daten(hm(11, 57, 5))
+    anzeige_vertrag(d)
+    w = d["warnung"]
+    assert (w["danach"], w["los_in_min"], w["keine_verbindung"]) == (["danach: S9 um 12:27, keine Verbindung."], 12,
+                                                                    False)
+
+
+def test_keine_verbindung_ohne_lesbaren_warntext_nie_geh_los(tmp_path):  # R30 M2
+    a = route_gestartet(tmp_path)
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True)))  # kein Plan B
+    taktet(a, hm(11, 30, 30), hm(11, 58), 60)
+    z = json.loads(a.pfad.read_text(encoding="utf-8"))
+    z["warntexte"] = ["kaputt"]  # dieser Teil der zustand.json ist unlesbar und wird beim Laden übersprungen
+    a.pfad.write_text(json.dumps(z), encoding="utf-8")
+    w = a.neustart().anzeige_daten(hm(11, 58))["warnung"]
+    assert (w["keine_verbindung"], w["text"]) == (True, "Keine Verbindung, bitte selbst prüfen.")
+
+
+def test_erholung_von_plan_a_countdown_erst_nach_zweiter_heiler_antwort(tmp_path, anzeige_vertrag):  # R30 M3
+    a = route_gestartet(tmp_path)
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True)))  # kein Plan B
+    taktet(a, hm(11, 30, 30), hm(11, 58), 60)
+    assert a.kern.anzeige_daten(hm(11, 58))["warnung"]["keine_verbindung"] is True
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17")))  # die S9 fährt doch
+
+    def bis_zur_abfrage(t):
+        n = len(a.sitz.urls(PLAN))
+        while len(a.sitz.urls(PLAN)) == n:
+            t += timedelta(seconds=30)
+            assert t < hm(12, 9)
+            r(a.kern.takt(t))
+        return t
+    t = bis_zur_abfrage(hm(11, 58))  # erste heile Antwort: HEIL1-Fenster, die Marke steht noch
+    w = a.kern.anzeige_daten(t)["warnung"]
+    assert "HEIL1" in a.kern.fahrten[0].gemeldet and (w["keine_verbindung"], w["los_in_min"]) == (True, None)
+    t = bis_zur_abfrage(t)  # zweite heile Antwort: Erholung bestätigt, der Countdown ist zurück
+    d = a.kern.anzeige_daten(t)
+    anzeige_vertrag(d)
+    w = d["warnung"]
+    assert (w["keine_verbindung"], w["losgehen"], w["los_in_min"]) == (False, "12:09", 12 * 60 + 9 - t.hour * 60 - t.minute)
+    assert w["text"].startswith("Die Verbindung klappt wieder:")
+
+
 def _luecke(tmp_path, fest):
     """Feste Ankunftsfahrt: „Keine Verbindungsdaten“ um 06:22, Erholung um 06:27, echte Warnzeit erst 06:28."""
     a = Aufbau(tmp_path, einst={"feste_fahrten": [fest]})

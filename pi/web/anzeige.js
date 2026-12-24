@@ -150,11 +150,12 @@ function warnung(m, d) {
   const w = d.warnung;
   if (!w) return;
   m.classList.add('warnung');
-  m.append(mit(el('header', 'kopf'), el('p', 'band ' + (w.plan_b_aktiv ? 'bad' : 'warn'), w.text), stand(d)));
-  const los = w.los_in_min > 0 ? `Los in ${w.los_in_min} Min` : 'Jetzt los';
+  const kv = w.keine_verbindung; // Plan A geplatzt, kein Plan B: kein Countdown, nie „geh los“ (A4.4-R28)
+  m.append(mit(el('header', 'kopf'), el('p', 'band ' + (w.plan_b_aktiv || kv ? 'bad' : 'warn'), w.text), stand(d)));
+  const los = kv ? 'Keine Verbindung' : w.los_in_min > 0 ? `Los in ${w.los_in_min} Min` : 'Jetzt los';
   m.append(mit(el('div', 'countdown'),
     el('p', 'gross', (w.plan_b_aktiv ? 'Plan B · ' : '') + los),
-    el('p', 'tuer', `um ${w.losgehen} aus der Tür`)));
+    el('p', 'tuer', kv ? 'Alternative selbst prüfen' : `um ${w.losgehen} aus der Tür`)));
   m.append(mit(el('ol', 'liste'), ...w.plan.abschnitte.map(abschnitt)));
   if (w.danach.length) m.append(mit(el('ul', 'danach'), ...w.danach.map(t => el('li', null, t))));
   m.append(el('p', 'quelle', w.quelle));

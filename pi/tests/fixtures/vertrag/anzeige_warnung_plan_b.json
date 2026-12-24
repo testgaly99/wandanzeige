@@ -74,6 +74,7 @@
       ]
     },
     "plan_b_aktiv": true,
+    "keine_verbindung": false,
     "text": "Die S9 um 12:17 fällt aus. Plan B: Geh um 12:21 los, der Bus 999 fährt um 12:29 nach Testdorf.",
     "danach": [],
     "quelle": "Verbindungsdaten: Transitous – transitous.org/sources"

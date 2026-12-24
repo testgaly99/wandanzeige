@@ -222,7 +222,9 @@ def pruefe_anzeige_vertrag(daten: dict) -> None:
     Ist-Zeit, sonst Soll-Zeit (Echtzeit zuerst, D-06). Der Status steht daneben.
     `losgehen` (Plan und warnung) = losgehzeit(Verbindung, fussweg_min) aus modelle.py. `warnung.plan`
     ist der gerade gültige Plan (bei plan_b_aktiv Plan B ohne den ausgefallenen Abschnitt, der Ausfall
-    steht nur im text); warnung.losgehen == plan.losgehen, los_in_min = losgehen minus uhr.zeit."""
+    steht nur im text); warnung.losgehen == plan.losgehen, los_in_min = losgehen minus uhr.zeit.
+    warnung.keine_verbindung (A4.4-R25, R28): Plan A ist bekannt geplatzt (Ausfall, Anschluss weg, nicht mehr
+    angeboten) und es gibt keinen Plan B; dann sind los_in_min und losgehen null."""
     from wandanzeige.modelle import Ansicht
     _gleich("anzeige", daten, _V3_SCHLUESSEL)
     assert daten["ansicht"] in Ansicht.__members__, f"ansicht {daten['ansicht']!r} ist keine Ansicht"
@@ -256,8 +258,14 @@ def pruefe_anzeige_vertrag(daten: dict) -> None:
             _plan("route.plan_b", r["plan_b"])
     if daten["warnung"] is not None:
         w = daten["warnung"]
-        _gleich("warnung", w, {"los_in_min", "losgehen", "plan", "plan_b_aktiv", "text", "danach", "quelle"})
+        _gleich("warnung", w, {"los_in_min", "losgehen", "plan", "plan_b_aktiv", "keine_verbindung", "text", "danach",
+                               "quelle"})
         _plan("warnung.plan", w["plan"])
+        kv = w["keine_verbindung"]
+        assert isinstance(kv, bool), "warnung.keine_verbindung muss bool sein"
+        assert not (kv and w["plan_b_aktiv"]), "warnung: keine_verbindung und plan_b_aktiv schließen sich aus"
+        assert (w["los_in_min"] is None) == (w["losgehen"] is None) == kv, \
+            "warnung: los_in_min und losgehen sind genau bei keine_verbindung null"
         assert isinstance(w["danach"], list), "warnung.danach muss eine Liste sein"
     if daten["auswahl"] is not None:
         _gleich("auswahl", daten["auswahl"], {"frage", "optionen"})

@@ -226,6 +226,16 @@ def test_warnung_zeigt_plan_b(seite, testseite):
     assert seite.locator(".abschnitt").count() == 1
 
 
+def test_warnung_keine_verbindung_ohne_countdown(seite, testseite):  # A4.4-R25, R28
+    zeige(seite, testseite, vertrag("warnung_keine_verbindung"))
+    gross = seite.locator(".countdown .gross")
+    assert gross.is_visible() and gross.inner_text() == "Keine Verbindung"
+    assert seite.locator(".countdown .tuer").inner_text() == "Alternative selbst prüfen"
+    haupt = seite.locator("main").inner_text()
+    assert "aus der Tür" not in haupt and "Los in" not in haupt and "Jetzt los" not in haupt
+    assert "bad" in seite.locator(".band").get_attribute("class").split()
+
+
 def test_zweite_warnung_als_danach_zeile(seite, testseite):
     zeige(seite, testseite, vertrag("zwei_warnungen"))
     danach = seite.locator(".danach li")

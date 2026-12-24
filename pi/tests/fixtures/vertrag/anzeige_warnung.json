@@ -84,6 +84,7 @@
       ]
     },
     "plan_b_aktiv": false,
+    "keine_verbindung": false,
     "text": "Geh um 12:09 los, die S9 fährt um 12:17.",
     "danach": [],
     "quelle": "Verbindungsdaten: Transitous – transitous.org/sources"
