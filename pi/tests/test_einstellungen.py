@@ -1,4 +1,5 @@
 import copy
+import errno
 import json
 import os
 import stat
@@ -142,3 +143,130 @@ def test_kaputter_zustand_wird_gesichert(tmp_path):
     assert e.lade_zustand(z) == {}
     assert not z.exists()
     assert (tmp_path / "zustand.json.kaputt").read_text(encoding="utf-8") == "{kaputt"
+
+
+# --- A4.4 (A0.4 M5): Rückfall auf STANDARD ist sichtbar, kurze Lesefehler gelten nicht als kaputt ----------
+
+def test_vorlaeufiger_lesefehler_laesst_datei_liegen_und_meldet(tmp_path, monkeypatch, caplog):
+    import errno
+    p = tmp_path / "einstellungen.json"
+    p.write_text(json.dumps({"fussweg_min": 8}), encoding="utf-8")
+    echt = type(p).read_text
+
+    def gesperrt(self, *a, **k):
+        raise OSError(errno.EBUSY, "busy")
+    monkeypatch.setattr(type(p), "read_text", gesperrt)
+    monkeypatch.setattr(e.time, "sleep", lambda s: None)
+    with caplog.at_level("WARNING"):
+        assert e.lade(p) == e.STANDARD
+    monkeypatch.setattr(type(p), "read_text", echt)
+    assert p.exists() and not list(tmp_path.glob("*.kaputt*"))
+    assert e.rueckfall_hinweis and "Standard" in e.rueckfall_hinweis
+    assert any("einstellungen" in r.getMessage().lower() for r in caplog.records)
+    assert e.lade(p)["fussweg_min"] == 8 and e.rueckfall_hinweis == ""  # beim nächsten Erfolg wieder leer
+
+
+def test_kaputte_datei_setzt_hinweis_und_protokoll(tmp_path, caplog):
+    p = tmp_path / "einstellungen.json"
+    p.write_text("{kaputt", encoding="utf-8")
+    with caplog.at_level("WARNING"):
+        e.lade(p)
+    assert "kaputt" in e.rueckfall_hinweis and (tmp_path / "einstellungen.json.kaputt").exists()
+    assert caplog.records
+    e.lade(tmp_path / "fehlt.json")  # Erststart: kein Rückfall, kein Hinweis
+    assert e.rueckfall_hinweis == ""
+
+
+# --- A4.4 Korrekturrunde 1 (Important 4, Minor 3, Minor 5) ---------------------------------------------------
+
+def _gesperrt(monkeypatch, p):
+    """Lesen schlägt mit EACCES fehl (Umbenennen und Schreiben gehen weiter); gibt die echte Funktion zurück."""
+    echt = type(p).read_text
+
+    def nein(self, *a, **k):
+        raise OSError(errno.EACCES, "denied")
+    monkeypatch.setattr(type(p), "read_text", nein)
+    monkeypatch.setattr(e.time, "sleep", lambda s: None)
+    return echt
+
+
+def test_speichern_nach_vorlaeufigem_lesefehler_verliert_nichts(tmp_path, monkeypatch, caplog):
+    p = tmp_path / "einstellungen.json"
+    p.write_text(json.dumps({"fussweg_min": 8}), encoding="utf-8")
+    echt = _gesperrt(monkeypatch, p)
+    d = e.lade(p)
+    monkeypatch.setattr(type(p), "read_text", echt)
+    with caplog.at_level("WARNING"):
+        e.speichere(p, {**d, "fussweg_min": 6})
+    kopien = list(tmp_path.glob("einstellungen.json.kaputt*"))
+    assert len(kopien) == 1 and json.loads(kopien[0].read_text(encoding="utf-8"))["fussweg_min"] == 8
+    assert any(kopien[0].name in r.getMessage() for r in caplog.records)
+    assert json.loads(p.read_text(encoding="utf-8"))["fussweg_min"] == 6
+    e.speichere(p, {**d, "fussweg_min": 7})  # Pfad ist vergessen: keine zweite Kopie
+    assert len(list(tmp_path.glob("einstellungen.json.kaputt*"))) == 1
+
+
+def test_speichern_des_zustands_nach_vorlaeufigem_lesefehler_verliert_nichts(tmp_path, monkeypatch, caplog):
+    p = tmp_path / "zustand.json"
+    p.write_text(json.dumps({"pausen": {"urlaub_bis": "2027-01-02"}}), encoding="utf-8")
+    echt = _gesperrt(monkeypatch, p)
+    with caplog.at_level("WARNING"):
+        assert e.lade_zustand(p) == {}
+    assert caplog.records
+    monkeypatch.setattr(type(p), "read_text", echt)
+    e.speichere_zustand(p, {"neu": 1})
+    kopien = list(tmp_path.glob("zustand.json.kaputt*"))
+    assert len(kopien) == 1 and json.loads(kopien[0].read_text(encoding="utf-8"))["pausen"]
+    assert json.loads(p.read_text(encoding="utf-8")) == {"neu": 1}
+
+
+def test_marke_bleibt_wenn_das_umbenennen_scheitert(tmp_path, monkeypatch):
+    p = tmp_path / "einstellungen.json"
+    p.write_text(json.dumps({"fussweg_min": 8}), encoding="utf-8")
+    echt = _gesperrt(monkeypatch, p)
+    d = e.lade(p)
+    monkeypatch.setattr(type(p), "read_text", echt)
+    replace = e.os.replace
+
+    def nein(*a, **k):
+        raise PermissionError("noch gesperrt")
+    monkeypatch.setattr(e.os, "replace", nein)
+    with pytest.raises(PermissionError):
+        e.speichere(p, {**d, "fussweg_min": 6})
+    monkeypatch.setattr(e.os, "replace", replace)
+    e.speichere(p, {**d, "fussweg_min": 6})  # zweiter Versuch: erst die Kopie, dann schreiben
+    kopien = list(tmp_path.glob("einstellungen.json.kaputt*"))
+    assert len(kopien) == 1 and json.loads(kopien[0].read_text(encoding="utf-8"))["fussweg_min"] == 8
+    assert json.loads(p.read_text(encoding="utf-8"))["fussweg_min"] == 6
+
+
+def test_erfolgreiches_laden_vergisst_die_marke(tmp_path, monkeypatch):
+    p = tmp_path / "einstellungen.json"
+    p.write_text(json.dumps({"fussweg_min": 8}), encoding="utf-8")
+    echt = _gesperrt(monkeypatch, p)
+    e.lade(p)
+    monkeypatch.setattr(type(p), "read_text", echt)
+    d = e.lade(p)  # jetzt lesbar: die Datei ist bekannt, keine Kopie nötig
+    e.speichere(p, {**d, "fussweg_min": 6})
+    assert not list(tmp_path.glob("einstellungen.json.kaputt*"))
+
+
+def test_lies_schlaeft_nicht_und_geheimnisse_warten_nicht(tmp_path, monkeypatch):
+    p = tmp_path / "geheimnisse.json"
+    p.write_text("{}", encoding="utf-8")
+    _gesperrt(monkeypatch, p)
+    schlaf = []
+    monkeypatch.setattr(e.time, "sleep", lambda s: schlaf.append(s))
+    with pytest.raises(ValueError):
+        e.lade_geheimnisse(p)
+    assert schlaf == []
+    e.lade(p)  # lade darf wiederholen
+    assert schlaf
+
+
+def test_hinweis_nennt_keine_fachbegriffe(tmp_path):
+    p = tmp_path / "einstellungen.json"
+    p.write_text("{kaputt", encoding="utf-8")
+    e.lade(p)
+    assert "Kopie der alten Datei liegt auf dem Pi" in e.rueckfall_hinweis
+    assert ".kaputt" not in e.rueckfall_hinweis and "Datenordner" not in e.rueckfall_hinweis

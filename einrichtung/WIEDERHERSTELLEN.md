@@ -45,7 +45,22 @@ Jeder Schritt hat drei Teile: **Was** du tust, **Warum**, und **Woran du erkenns
 | `voice_monkey_token` | Schlüssel für Lampen und Ansage | im Voice-Monkey-Konto |
 | `db_client_id`, `db_api_key` | Zugang zur DB-Schnittstelle (nur falls genutzt) | im Entwicklerportal der Deutschen Bahn, soweit eine Anwendung dort angelegt ist |
 | `pi_schluessel` | Schlüssel für die Verbindung Pi ↔ Worker | neuen Zufallswert erzeugen und **zugleich** im Worker als Secret hinterlegen, sonst verbindet sich der Pi nicht |
-| `passwort_hash`, `passwort_salz` | Passwort der Einstellungsseite | nicht von Hand eintragen: auf dem Bildschirm den Einmal-Code anfordern und ein neues Passwort setzen |
+| `passwort_hash`, `passwort_salz` | Passwort der Einstellungsseite | nicht von Hand eintragen. Nach einer Wiederherstellung gibt es die Datei noch nicht, also Erststart: die Einstellungsseite im Heimnetz über die Adresse des Pi öffnen (`http://<IP-Adresse>:<Port>/einstellungen`; die IP-Adresse zeigt `hostname -I` am Pi, der Port steht in `einstellungen.json` unter `port`, Standard 8080), dort „Zum ersten Mal hier?“ wählen und ein neues Passwort festlegen. Alexa hilft hier nicht: Ohne `pi_schluessel` gibt es keine Verbindung zum Worker und damit keinen QR-Code. Nur bei vorhandener Datei (Passwort vergessen) gibt es den Einmal-Code auf dem Bildschirm. |
+
+## Beschädigte Datei mit Passwort und Zugangsdaten
+
+Meldet die Einstellungsseite, dass die Datei mit Passwort und Zugangsdaten beschädigt ist, geht keine Anmeldung mehr. Lässt sich die Datei noch lesen, legt die Wandanzeige daneben eine Kopie `geheimnisse.json.kaputt` ab (bei weiteren Vorfällen durchnummeriert) und lässt die Datei selbst unverändert liegen; `einstellungen.json` und `zustand.json` sind nicht betroffen. Das Aufräumen geht nur am Pi selbst (SSH oder Tastatur), die Hilfe der Einstellungsseite verweist hierher.
+
+1. **Beschädigte Datei beiseiteräumen:** `mv ~/.local/share/wandanzeige/geheimnisse.json ~/.local/share/wandanzeige/geheimnisse.json.alt`
+   - *Warum:* Solange die Datei da ist, sperrt das Programm die Anmeldung. Umbenennen statt Löschen: War die Datei nur unlesbar statt kaputt, gibt es keine Kopie, und so geht nichts verloren.
+   - *Erkennbar:* `ls ~/.local/share/wandanzeige` zeigt `geheimnisse.json` nicht mehr, dafür `geheimnisse.json.alt`.
+2. **Wandanzeige neu starten:** `systemctl --user restart wandanzeige`
+   - *Warum:* Der Hinweis auf dem Bildschirm verschwindet erst mit dem Neustart. Die Einstellungsseite selbst prüft die Datei bei jeder Anfrage, der Erststart ginge auch ohne Neustart.
+   - *Erkennbar:* `systemctl --user status wandanzeige` zeigt „active“, der Hinweis auf dem Bildschirm ist weg.
+3. **Erststart wie in der Tabelle oben** (`passwort_hash`): die Einstellungsseite über die Adresse des Pi öffnen, „Zum ersten Mal hier?“, neues Passwort.
+   - *Erkennbar:* Die Anmeldung mit dem neuen Passwort klappt.
+4. **Geheimnisse aus der Tabelle neu eintragen,** zuerst `pi_schluessel` (neuer Zufallswert, derselbe Wert zugleich im Worker), dann die Zugangsdaten für Abfahrten, Warnungen, Kalender und To-dos.
+   - *Erkennbar:* Auf der Einstellungsseite zeigen die Quellen „ok“, Alexa antwortet wieder.
 
 ## Was die Sicherung enthält
 

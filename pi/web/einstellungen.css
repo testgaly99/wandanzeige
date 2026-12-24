@@ -1,12 +1,12 @@
 /* Einstellungsseite: dunkel wie die Anzeige, große Ziele (mind. 44 px), eine Spalte, nur System-Schriften. */
 :root {
-  --grund: #0f1720; --flaeche: #18222e; --text: #e8edf2; --leise: #a3afbd; --trenn: #2c3a4a;
+  --grund: #0f1720; --flaeche: #18222e; --text: #e8edf2; --leise: #a3afbd; --trenn: #2c3a4a; --rand: #6b7a8a;
   --akzent: #4fd1c5; --aus: #ff8a8a; --ok: #5ad17a;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { font-size: 18px; }
+html { font-size: 112.5%; -webkit-tap-highlight-color: transparent; } /* 18 px, folgt der Handy-Schrift */
 body {
   margin: 0; background: var(--grund); color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.4;
@@ -19,10 +19,10 @@ h2 { font-size: 1.2rem; margin: 0.25rem 0 0.75rem; }
 p, .hinweis { color: var(--leise); margin: 0.25rem 0 0.75rem; }
 
 button, input, select, summary, .knopf, a.menuepunkt {
-  font: inherit; color: inherit; min-height: 48px; border-radius: 10px;
+  touch-action: manipulation; font: inherit; color: inherit; min-height: 48px; border-radius: 10px;
 }
 input:not([type=checkbox]), select {
-  width: 100%; padding: 0.4rem 0.7rem; background: var(--flaeche); border: 1px solid var(--trenn); min-width: 0;
+  width: 100%; padding: 0.4rem 0.7rem; background: var(--flaeche); border: 1px solid var(--rand); min-width: 0;
 }
 input[type=color] { padding: 0.2rem; width: 5rem; }
 button, .knopf {
@@ -74,3 +74,5 @@ ul.treffer button { width: 100%; justify-content: flex-start; text-align: left; 
 .ok-aus { font-weight: 700; }
 [data-ok=false] { color: var(--aus); }
 [data-ok=true] .ok-aus { color: var(--ok); }
+
+@media (prefers-reduced-motion: reduce) { input.schalter::after { transition: none; } }

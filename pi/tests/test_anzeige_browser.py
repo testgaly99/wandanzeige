@@ -519,3 +519,28 @@ def test_kein_neu_laden_sonst(seite, testseite):
     zeige(seite, testseite, vertrag("dashboard"))
     seite.wait_for_timeout(2_000)
     assert testseite.anzeige_abrufe == 1
+
+
+# --- A4.4 (A4.3 Minor 1-3): Stand, Störmeldung, Mindestschrift -----------------------------
+def test_stand_zeigt_datenstand_nicht_wanduhr(seite, testseite):
+    daten = vertrag("abfahrten")
+    daten["frische"]["stand"], daten["uhr"]["zeit"] = "07:03", "07:06"
+    zeige(seite, testseite, daten)
+    assert seite.locator(".stand").inner_text().replace("\xa0", " ").strip() == "Stand 07:03 · ● live"
+    daten["frische"]["stand"] = None  # Rückfall: Wanduhr
+    zeige(seite, testseite, daten)
+    assert seite.locator(".stand").inner_text().strip() == "Stand 07:06 · ● live"
+
+
+def test_stoermeldung_schrumpft_nicht(seite, testseite):
+    zeige(seite, testseite, vertrag("veraltet"))
+    assert seite.locator(".meldung").evaluate("e => getComputedStyle(e).flexShrink") == "0"
+
+
+@pytest.mark.parametrize("name,selektor", [("abfahrten", ".in, .gleis, .t"), ("dashboard", ".faellig, .tag, .t")])
+def test_status_und_faelligkeitstexte_mindestens_2rem(seite, testseite, name, selektor):
+    zeige(seite, testseite, vertrag(name))
+    klein = seite.evaluate("""sel => { const r = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return [...document.querySelectorAll(sel)].filter(e => e.getClientRects().length)
+        .map(e => [e.className, parseFloat(getComputedStyle(e).fontSize) / r]).filter(x => x[1] < 1.99) }""", selektor)
+    assert klein == []

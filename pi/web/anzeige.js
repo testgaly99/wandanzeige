@@ -42,7 +42,7 @@ function gueltig(d) {
 }
 
 function stand(d) {
-  return mit(el('p', 'stand', d.uhr.zeit + ' · '),
+  return mit(el('p', 'stand', 'Stand ' + (d.frische.stand ?? d.uhr.zeit) + ' · '),
     veraltet(d) ? el('span', 'alt', '● veraltet') : el('span', 'live', '● live'));
 }
 

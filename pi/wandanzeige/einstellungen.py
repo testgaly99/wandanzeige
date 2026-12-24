@@ -1,10 +1,13 @@
 """Einstellungen, Geheimnisse und Zustand (Vertrag V2). Standardwerte sind neutral."""
 import copy
+import errno
 import json
+import logging
 import os
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 # Nie verändern: wer Standardwerte braucht, nimmt copy.deepcopy(STANDARD) (so macht es lade()).
@@ -184,18 +187,58 @@ def _atomar_schreiben(pfad, daten, rechte=None):
         raise
 
 
+class _Vorlaeufig(ValueError):
+    """Lesen klappt gerade nicht (Datei kurz gesperrt): die Datei ist nicht kaputt und bleibt liegen."""
+
+
+_VORLAEUFIG = (errno.EBUSY, errno.EACCES, errno.EAGAIN, errno.EINTR)
+rueckfall_hinweis = ""  # Text für die Statusseite, solange `lade` auf STANDARD zurückgefallen ist
+_log = logging.getLogger(__name__)
+
+
 def _lies(pfad):
-    """dict aus Datei; None, wenn sie fehlt; ValueError, wenn kaputt."""
+    """dict aus Datei; None, wenn sie fehlt; ValueError, wenn kaputt; _Vorlaeufig bei Lesefehler wie EBUSY.
+    Kein Schlaf hier: `geheim()` liest je Anfrage, das dürfte die Ereignisschleife nicht anhalten."""
     pfad = Path(pfad)
     if not pfad.exists():
         return None
     try:
         d = json.loads(pfad.read_text(encoding="utf-8"))
-    except (ValueError, OSError) as x:
-        raise ValueError(str(x))
+    except OSError as x:
+        raise (_Vorlaeufig if x.errno in _VORLAEUFIG else ValueError)(str(x))
     if not isinstance(d, dict):
         raise ValueError("kein JSON-Objekt")
     return d
+
+
+# Pfade, die beim Laden nur vorläufig unlesbar waren: das nächste Speichern sichert sie zuerst als Kopie
+_vorlaeufig_pfade = set()
+
+
+def _lies_mit_wiederholung(pfad):
+    """Wie `_lies`, aber 3 Versuche bei vorläufigem Lesefehler (nur für Start und Neuladen)."""
+    for versuch in range(3):
+        try:
+            d = _lies(pfad)
+        except _Vorlaeufig:
+            if versuch == 2:
+                _vorlaeufig_pfade.add(Path(pfad))
+                raise
+            time.sleep(0.2)
+        else:
+            _vorlaeufig_pfade.discard(Path(pfad))  # gelesen: eine alte Marke würde beim Speichern eine falsche Kopie anlegen
+            return d
+
+
+def _sichere_vor_schreiben(pfad):
+    """War die Datei beim Laden nur vorläufig unlesbar, ist ihr Inhalt unbekannt: erst umbenennen, dann schreiben."""
+    pfad = Path(pfad)
+    if pfad in _vorlaeufig_pfade:
+        if pfad.exists():
+            ziel = _kaputt_ziel(pfad)
+            os.replace(pfad, ziel)  # Umbenennen braucht kein Leserecht
+            _log.warning("%s war beim Laden nicht lesbar, die alte Datei liegt jetzt als %s", pfad.name, ziel.name)
+        _vorlaeufig_pfade.discard(pfad)  # erst nach dem Umbenennen: scheitert es, bleibt die Marke für den nächsten Versuch
 
 
 def _kaputt_ziel(pfad):
@@ -226,19 +269,31 @@ def _kopiere_kaputt(pfad):
 
 
 def lade(pfad) -> dict:
-    """Einstellungen laden, fehlende Schlüssel aus STANDARD. Kaputt -> *.kaputt, dann STANDARD."""
+    """Einstellungen laden, fehlende Schlüssel aus STANDARD. Kaputt -> *.kaputt, dann STANDARD.
+    Jeder Rückfall steht im Protokoll und in `rueckfall_hinweis` (die Statusseite zeigt ihn)."""
+    global rueckfall_hinweis
+    rueckfall_hinweis = ""
     try:
-        d = _lies(pfad)
+        d = _lies_mit_wiederholung(pfad)
         if d is not None:
             pruefe(d)
-    except ValueError:
+    except _Vorlaeufig as x:  # Datei bleibt unangetastet, der nächste Start liest sie wieder
+        _log.warning("Einstellungen nicht lesbar (%s), Standardwerte gelten bis zum Neustart", x)
+        rueckfall_hinweis = ("Die Einstellungen waren nicht lesbar, es gelten Standardwerte. "
+                             "Bitte Wandanzeige neu starten, bevor du etwas änderst.")
+        d = None
+    except ValueError as x:
+        _log.warning("Einstellungen kaputt (%s), Datei gesichert, Standardwerte gelten", x)
         _sichere_kaputt(pfad)
+        rueckfall_hinweis = ("Die Einstellungen waren kaputt, es gelten Standardwerte. "
+                             "Eine Kopie der alten Datei liegt auf dem Pi.")
         d = None
     return {**copy.deepcopy(STANDARD), **(d or {})}
 
 
 def speichere(pfad, daten: dict) -> None:
     pruefe(daten)
+    _sichere_vor_schreiben(pfad)
     _atomar_schreiben(pfad, daten)
 
 
@@ -264,11 +319,15 @@ def speichere_geheimnisse(pfad, daten: dict) -> None:
 def lade_zustand(pfad) -> dict:
     """Fehlende Datei -> {}. Kaputte Datei -> nach `*.kaputt` gesichert (wie `lade`), dann {}."""
     try:
-        return _lies(pfad) or {}
+        return _lies_mit_wiederholung(pfad) or {}
+    except _Vorlaeufig as x:
+        _log.warning("Zustand nicht lesbar (%s), die Datei wird vor dem nächsten Speichern gesichert", x)
+        return {}
     except ValueError:
         _sichere_kaputt(pfad)
         return {}
 
 
 def speichere_zustand(pfad, daten: dict) -> None:
+    _sichere_vor_schreiben(pfad)
     _atomar_schreiben(pfad, daten)

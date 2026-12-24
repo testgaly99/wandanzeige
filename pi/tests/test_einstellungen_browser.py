@@ -27,7 +27,7 @@ PASSWORT = "test-passwort-123"
 COOKIE = "test-sitzung-abc"
 ERLAUBTE_DATEIEN = {"/einstellungen", "/einstellungen.css", "/einstellungen.js", "/einstellungen.webmanifest"}
 SEITEN = ["anzeige", "linien", "wege", "warnungen", "fahrten", "favoriten", "schlaf", "kalender", "todos",
-          "verbindungen", "status", "sicherung"]
+          "verbindungen", "status", "sicherung", "hilfe"]
 WERT_MAX = 4096  # wie einstellungen_api.WERT_MAX
 STATUS = {"quellen": [{"name": "Abfahrten", "ok": True, "letzter_erfolg": "2027-01-04T07:05:00+01:00"},
                       {"name": "Kalender", "ok": False, "letzter_erfolg": None}],
@@ -57,6 +57,8 @@ class Probeseite:
         self.einstellungen, self.geheimnisse = d["einstellungen"], d["geheimnisse"]
         self.aufrufe, self.setzen_verboten, self.code = [], False, "482913"
         self.ortssuche_fehler = False
+        self.status_extra = {}
+        self.lesen_fehler = None  # z. B. 503: beschädigte Datei mit Passwort und Zugangsdaten
 
     @web.middleware
     async def _schutz(self, request, handler):
@@ -100,6 +102,9 @@ class Probeseite:
         return _antwort(204, cookie=True)
 
     async def _lesen(self, _):
+        if self.lesen_fehler:
+            return _antwort(self.lesen_fehler, {"fehler": "Die Datei mit Passwort und Zugangsdaten ist beschädigt. "
+                                                         "Bitte neu einrichten, Anleitung in der Hilfe."})
         return web.json_response({"einstellungen": self.einstellungen, "geheimnisse": self.geheimnisse})
 
     async def _speichern(self, request):
@@ -130,7 +135,7 @@ class Probeseite:
         return web.json_response([o for o in ORTE if q in o["name"].lower()])
 
     async def _status(self, _):
-        return web.json_response(STATUS)
+        return web.json_response({**STATUS, **self.status_extra})
 
     def app(self) -> web.Application:
         app = web.Application(middlewares=[self._schutz])
@@ -571,3 +576,120 @@ def test_sicherung_zeigt_letzte(seite, testseite):
     oeffne(seite, testseite, "sicherung")
     seite.wait_for_selector("[data-sicherung]")
     assert "2027" in seite.locator("[data-sicherung]").inner_text()
+
+
+# --- A4.4: Rückmeldung im Bild, Kontrast, Bedienhilfen, Erklärungen, Hilfe, Pause --------------------------
+def _hell(rgb):
+    k = [int(x) / 255 for x in re.findall(r"\d+", rgb)[:3]]
+    k = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in k]
+    return 0.2126 * k[0] + 0.7152 * k[1] + 0.0722 * k[2]
+
+
+def _kontrast(a, b):
+    x, y = sorted((_hell(a), _hell(b)), reverse=True)
+    return (x + 0.05) / (y + 0.05)
+
+
+def test_gespeichert_liegt_nach_dem_tippen_im_fenster(seite, testseite):
+    oeffne(seite, testseite, "verbindungen")
+    assert seite.evaluate("document.scrollingElement.scrollHeight") > 844  # lange Seite
+    seite.get_by_label("Name der Station bei OpenBoards").fill("Musterhausen")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    seite.wait_for_timeout(300)
+    box = seite.locator("[role=status]:has-text('Gespeichert')").bounding_box()
+    assert box["y"] >= 0 and box["y"] + box["height"] <= 844, box
+
+
+def test_nach_fehler_wird_das_feld_fokussiert(seite, testseite):
+    oeffne(seite, testseite, "wege")
+    seite.get_by_label("Minuten zu Fuß bis zum Bahnsteig").fill("-5")
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector('[data-feld="fussweg_min"] .fehler:not(:empty)')
+    assert seite.evaluate("document.activeElement.dataset.key") == "fussweg_min"
+
+
+def test_eingabefelder_haben_kontrast_rand_und_ruhige_bedienung(seite, testseite):
+    oeffne(seite, testseite, "linien")
+    f = seite.evaluate("""() => { const e = document.querySelector('input[type=text]'), s = getComputedStyle(e);
+      return [s.borderTopColor, s.backgroundColor, getComputedStyle(document.body).backgroundColor,
+              getComputedStyle(document.querySelector('button, a.knopf')).touchAction,
+              getComputedStyle(document.documentElement).fontSize] }""")
+    assert _kontrast(f[0], f[1]) >= 3 and _kontrast(f[0], f[2]) >= 3, f
+    assert f[3] == "manipulation"
+    assert "112.5%" in (WEB / "einstellungen.css").read_text(encoding="utf-8")  # folgt der Handy-Schriftgröße
+
+
+def test_schalter_ohne_bewegung_bei_reduzierter_animation(seite, testseite):
+    seite.emulate_media(reduced_motion="reduce")
+    oeffne(seite, testseite, "schlaf")
+    d = seite.evaluate("getComputedStyle(document.querySelector('input.schalter'), '::after').transitionDuration")
+    assert d in ("0s", "0.001s", "1e-05s"), d
+
+
+def test_felder_haben_name_und_hinweis_verknuepft(seite, testseite):
+    oeffne(seite, testseite, "linien")
+    r = seite.evaluate("""() => { const e = document.querySelector('[data-key=linien]');
+      return [e.name, e.getAttribute('aria-describedby').split(' ').map(i => document.getElementById(i)?.className)] }""")
+    assert r[0] == "linien" and "hinweis" in r[1], r
+
+
+def test_verbindungen_erklaert_fachbegriffe(seite, testseite):
+    oeffne(seite, testseite, "verbindungen")
+    t = seite.locator('section[data-seite="verbindungen"]').inner_text()
+    for erklaerung in ["wie ein Benutzername", "wie ein Passwort", "Anmeldeseite der Bahn für Entwickler",
+                       "kostenloser Vermittler im Internet", "Geheimwort"]:
+        assert erklaerung in t, erklaerung
+
+
+def test_hilfe_erklaert_beschaedigte_datei(seite, testseite):
+    oeffne(seite, testseite, "hilfe")
+    t = seite.locator('section[data-seite="hilfe"]').inner_text()
+    assert "Datei mit Passwort und Zugangsdaten beschädigt" in t
+    # nur das echte Verhalten: kein Einmal-Code, keine Sicherung der Geheimnisse, keine Dateinamen (Design §12)
+    assert "Zum ersten Mal hier?" in t and "dieselbe Adresse" in t and "WIEDERHERSTELLEN" in t
+    # ohne Pi-Schlüssel gibt es keine Brücke, also auch keinen QR-Code per Alexa (Re-Review 1, Important 3)
+    assert "Sage „Alexa" not in t and "QR-Code" not in t
+    assert "Alexa-Verbindung" in t and "Verbindungen" in t
+    for verboten in ["Sicherung", "Einmal-Code", "geheimnisse.json", "Karte"]:
+        assert verboten not in t, verboten
+
+
+def test_hilfe_ist_auch_bei_beschaedigter_datei_erreichbar(seite, testseite):
+    testseite.lesen_fehler = 503
+    seite.goto(testseite.basis + "/einstellungen")
+    seite.get_by_role("alert").wait_for()
+    seite.get_by_role("link", name="Hilfe öffnen").click()
+    seite.wait_for_selector('section[data-seite="hilfe"]')
+    assert "Datei mit Passwort und Zugangsdaten beschädigt" in seite.locator('section[data-seite="hilfe"]').inner_text()
+    seite.get_by_role("link", name="Zurück").click()  # zurück zum Fehlersatz, kein leeres Bild
+    seite.get_by_role("link", name="Hilfe öffnen").wait_for()
+    seite.goto("about:blank")  # sonst wechselt nur das Fragment und die Seite lädt nicht neu
+    seite.goto(testseite.basis + "/einstellungen#/hilfe")  # auch direkt über die Adresse
+    seite.wait_for_selector('section[data-seite="hilfe"]')
+
+
+def test_status_zeigt_laufende_pause_und_hinweis(seite, testseite):
+    testseite.status_extra = {"pausen": {"urlaub_bis": "2027-03-10"}, "hinweise": ["Die Einstellungen waren kaputt."]}
+    oeffne(seite, testseite, "status")
+    seite.wait_for_selector("text=Abfahrten")
+    t = seite.locator('section[data-seite="status"]').inner_text()
+    assert "Pause: Urlaub bis 10.03.2027" in t and "Die Einstellungen waren kaputt." in t
+    testseite.status_extra = {"pausen": {"keine_fahrt_am": "2027-03-11"}}
+    oeffne(seite, testseite, "sicherung")
+    oeffne(seite, testseite, "status")
+    seite.wait_for_selector("text=Pause: keine Fahrt am 11.03.2027")
+    testseite.status_extra = {"pausen": {}}
+    oeffne(seite, testseite, "sicherung")
+    oeffne(seite, testseite, "status")
+    seite.wait_for_selector("text=Abfahrten")
+    assert "Pause:" not in seite.locator('section[data-seite="status"]').inner_text()
+
+
+def test_status_zeigt_nie_null_text(seite, testseite):
+    for extra in [{"pausen": {}}, {}, {"pausen": {"urlaub_bis": "2027-03-10"}}, {"pausen": {"keine_fahrt_am": "2027-03-11"}}]:
+        testseite.status_extra = extra
+        oeffne(seite, testseite, "sicherung")
+        oeffne(seite, testseite, "status")
+        seite.wait_for_selector("text=Abfahrten")
+        assert "null" not in seite.locator('section[data-seite="status"]').inner_text(), extra

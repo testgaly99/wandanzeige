@@ -590,6 +590,88 @@ def test_status_kommt_vom_kern_mit_jetzt(tmp_path):
 
     async def t(c):
         status, inhalt, _ = await c.get("/api/status", sitzung=await c.mit_passwort())
-        assert status == 200 and inhalt == st
+        assert status == 200 and inhalt == {**st, "pausen": {}, "hinweise": []}
         assert u.kern.aufrufe == [("status", {"jetzt": u.uhr.jetzt()})]
+    u.lauf(t)
+
+
+# --- A4.4-R3: worker_url nur mit aktuellem Passwort im selben Request ----------
+
+def test_worker_url_ohne_passwort_403_nichts_gespeichert(u):
+    async def t(c):
+        status, inhalt, _ = await c.post("/api/einstellungen", {"worker_url": "wss://fremd.example/ws"},
+                                         sitzung=await c.mit_passwort())
+        assert status == 403 and "Passwort" in inhalt["fehler"]
+        assert u.kern.aufrufe == []
+    u.lauf(t)
+
+
+def test_worker_url_mit_falschem_passwort_403_und_zaehlt_fehlversuch(u):
+    async def t(c):
+        sitzung = await c.mit_passwort()
+        for _ in range(5):
+            status, _, _ = await c.post("/api/einstellungen", {"worker_url": "wss://fremd.example/ws", "passwort": "falsch-falsch"},
+                                        sitzung=sitzung)
+            assert status == 403
+        assert u.kern.aufrufe == []
+        status, inhalt, _ = await c.post("/api/einstellungen", {"worker_url": "wss://fremd.example/ws", "passwort": PW},
+                                         sitzung=sitzung)  # gesperrt wie beim Anmelden
+        assert status == 429 and u.kern.aufrufe == []
+    u.lauf(t)
+
+
+def test_worker_url_mit_richtigem_passwort_wird_gespeichert_ohne_passwortfeld(u):
+    async def t(c):
+        status, _, _ = await c.post("/api/einstellungen", {"worker_url": "wss://worker.example/ws", "passwort": PW},
+                                    sitzung=await c.mit_passwort())
+        assert status == 200
+        assert u.kern.aufrufe == [("speichere_einstellungen", {"teil": {"worker_url": "wss://worker.example/ws"}})]
+    u.lauf(t)
+
+
+def test_andere_einstellungen_brauchen_kein_passwort(u):
+    async def t(c):
+        status, _, _ = await c.post("/api/einstellungen", {"fussweg_min": 8}, sitzung=await c.mit_passwort())
+        assert status == 200
+    u.lauf(t)
+
+
+# --- A4.4-R4: laufende Pause und Hinweise im Status ---------------------------
+
+def test_status_enthaelt_pausen_und_hinweise(tmp_path):
+    u = Umgebung(tmp_path, FakeKern(rueckgaben={"status": {"quellen": []}}))
+    u.kern.pausen = {"urlaub_bis": "2027-03-10"}
+
+    async def t(c):
+        status, inhalt, _ = await c.get("/api/status", sitzung=await c.mit_passwort())
+        assert status == 200
+        assert inhalt["pausen"] == {"urlaub_bis": "2027-03-10"} and inhalt["quellen"] == []
+        assert inhalt["hinweise"] == []
+    u.lauf(t)
+
+
+def test_status_zeigt_rueckfall_der_einstellungen(tmp_path, monkeypatch):
+    u = Umgebung(tmp_path, FakeKern(rueckgaben={"status": {}}))
+    monkeypatch.setattr(einstellungen, "rueckfall_hinweis", "syn-Hinweis")
+
+    async def t(c):
+        _, inhalt, _ = await c.get("/api/status", sitzung=await c.mit_passwort())
+        assert inhalt["hinweise"] == ["syn-Hinweis"] and inhalt["pausen"] == {}
+    u.lauf(t)
+
+
+# --- A4.4 Korrekturrunde 1: abgelaufene Pausen fallen heraus (Minor 1), Hinweis-Global wird zurückgesetzt (Minor 4) ---
+
+@pytest.fixture(autouse=True)
+def _ohne_rueckfall_hinweis(monkeypatch):
+    monkeypatch.setattr(einstellungen, "rueckfall_hinweis", "")
+
+
+def test_status_blendet_abgelaufene_pausen_aus(tmp_path):
+    u = Umgebung(tmp_path, FakeKern(rueckgaben={"status": {}}))  # Uhr: 2027-03-01
+    u.kern.pausen = {"urlaub_bis": "2027-02-28", "keine_fahrt_am": "2027-03-01"}
+
+    async def t(c):
+        _, inhalt, _ = await c.get("/api/status", sitzung=await c.mit_passwort())
+        assert inhalt["pausen"] == {"keine_fahrt_am": "2027-03-01"}  # heute zählt noch
     u.lauf(t)

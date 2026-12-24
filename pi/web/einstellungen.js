@@ -52,11 +52,13 @@ function zeitText(x) {
 function feld(key, beschriftung, eingabe, hinweis) {
   const id = eingabe.id || (eingabe.id = neueId("f"));
   const fehlerId = neueId("fehler");
+  const hinweisId = hinweis ? neueId("hinweis") : null;
   eingabe.setAttribute("data-key", key);
-  eingabe.setAttribute("aria-describedby", fehlerId);
+  eingabe.name = key;
+  eingabe.setAttribute("aria-describedby", hinweisId ? `${hinweisId} ${fehlerId}` : fehlerId);
   return h("div", { className: "feld", "data-feld": key },
     h("label", { for: id, text: beschriftung }),
-    hinweis ? h("div", { className: "hinweis", text: hinweis }) : null,
+    hinweis ? h("div", { className: "hinweis", id: hinweisId, text: hinweis }) : null,
     eingabe,
     h("div", { className: "fehler", id: fehlerId, role: "alert" }));
 }
@@ -71,9 +73,10 @@ function geheimFeld(name, beschriftung, z, hinweis) {
   const gesetzt = z.geheimnisse[name] === "gesetzt";
   const id = neueId("g");
   const fehlerId = neueId("fehler");
+  const hinweisId = hinweis ? neueId("hinweis") : null;
   const eingabe = h("input", {
-    type: "password", id, autocomplete: "new-password", value: "", hidden: gesetzt, "data-geheimnis": name,
-    "data-key": name, "aria-describedby": fehlerId,
+    type: "password", id, name, autocomplete: "new-password", value: "", hidden: gesetzt, "data-geheimnis": name,
+    "data-key": name, "aria-describedby": hinweisId ? `${hinweisId} ${fehlerId}` : fehlerId,
   });
   const knopf = gesetzt ? h("button", {
     type: "button", text: "Ersetzen", "data-ersetzen": name, "aria-label": `${beschriftung} ersetzen`,
@@ -81,7 +84,7 @@ function geheimFeld(name, beschriftung, z, hinweis) {
   }) : null;
   return h("div", { className: "feld", "data-feld": name },
     h("label", { for: id, text: beschriftung }),
-    hinweis ? h("div", { className: "hinweis", text: hinweis }) : null,
+    hinweis ? h("div", { className: "hinweis", id: hinweisId, text: hinweis }) : null,
     h("div", { className: "reihe" },
       h("span", { className: "geheim-status", "data-geheimnis-status": name, text: gesetzt ? "gesetzt" : "leer" }), knopf),
     eingabe,
@@ -158,8 +161,8 @@ function seiteLinien(z) {
 
 function seiteWege(z) {
   const e = z.einstellungen;
-  const fuss = h("input", { type: "number", inputMode: "numeric", value: String(e.fussweg_min) });
-  const vor = h("input", { type: "number", inputMode: "numeric", value: String(e.warnvorlauf_min) });
+  const fuss = h("input", { type: "number", inputMode: "numeric", autocomplete: "off", value: String(e.fussweg_min) });
+  const vor = h("input", { type: "number", inputMode: "numeric", autocomplete: "off", value: String(e.warnvorlauf_min) });
   return {
     knoten: h("div", {},
       feld("fussweg_min", "Minuten zu Fuß bis zum Bahnsteig", fuss, "So früh vor der Abfahrt musst du losgehen."),
@@ -318,9 +321,9 @@ function seiteVerbindungen(z) {
       feld("openboards_station", "Name der Station bei OpenBoards", station, "So heißt deine Station in den Zug-Abfahrten von OpenBoards."),
       feld("abfahrten_quellen.zug", "Quelle für Zug-Abfahrten", zug, "Woher die Zug-Abfahrten kommen. Normal: OpenBoards."),
       feld("abfahrten_quellen.bus", "Quelle für Bus-Abfahrten", bus, "Woher die Bus-Abfahrten kommen. Normal: Transitous."),
-      geheimFeld("db_client_id", "Kennung für die Zug-Abfahrten (Client-ID)", z, "Zugangsdaten aus dem DB API Marketplace für die Zug-Abfahrten."),
-      geheimFeld("db_api_key", "Schlüssel für die Zug-Abfahrten (API-Key)", z, "Der zweite Teil der Zugangsdaten aus dem DB API Marketplace."),
-      geheimFeld("pi_schluessel", "Schlüssel für die Alexa-Verbindung", z, "Derselbe Pi-Schlüssel wie im Cloudflare-Worker. Damit erkennt der Worker deine Wandanzeige.")),
+      geheimFeld("db_client_id", "Kennung für die Zug-Abfahrten (Client-ID)", z, "Die Client-ID ist wie ein Benutzername, den dir die Bahn für den Abruf der Zug-Abfahrten gibt. Du bekommst sie im DB API Marketplace (die Anmeldeseite der Bahn für Entwickler)."),
+      geheimFeld("db_api_key", "Schlüssel für die Zug-Abfahrten (API-Key)", z, "Der API-Key ist wie ein Passwort zur Client-ID und kommt aus derselben Anmeldeseite der Bahn für Entwickler."),
+      geheimFeld("pi_schluessel", "Schlüssel für die Alexa-Verbindung", z, "Der Pi-Schlüssel ist ein Geheimwort, mit dem sich deine Wandanzeige bei Alexa ausweist. Es muss im Cloudflare-Worker (ein kostenloser Vermittler im Internet zwischen Alexa und der Wandanzeige) genauso eingetragen sein.")),
     werte: () => ({
       heimat, openboards_station: station.value.trim(),
       abfahrten_quellen: { zug: zug.value, bus: bus.value },
@@ -345,7 +348,13 @@ async function fuelleStatus(box, teil) {
       h("p", { text: "Gesichert werden deine Einstellungen. Passwörter und Zugangsschlüssel werden nie gesichert, die gibst du nach einer Wiederherstellung neu ein." }));
     return;
   }
+  const pause = s.pausen || {};
+  const datum = iso => iso.split("-").reverse().join(".");
   box.replaceChildren(
+    ...(s.hinweise || []).map(t => h("p", { className: "fehler", role: "alert", text: t })),
+    ...[pause.urlaub_bis && `Pause: Urlaub bis ${datum(pause.urlaub_bis)}`,
+      pause.keine_fahrt_am && `Pause: keine Fahrt am ${datum(pause.keine_fahrt_am)}`]
+      .filter(Boolean).map(t => h("p", { "data-pause": "", text: t })), // replaceChildren würde null als Text „null“ einsetzen
     h("h3", { text: "Datenquellen" }),
     h("ul", { className: "treffer" }, s.quellen.map(q => statusZeile(q.ok, `${q.name}, letzter Erfolg: ${zeitText(q.letzter_erfolg)}`))),
     h("h3", { text: "Kontingente" }),
@@ -363,11 +372,23 @@ function seiteStatus(teil) {
   return { knoten: box, werte: null };
 }
 
+function seiteHilfe() {
+  return { werte: null, knoten: h("div", {},
+    h("h3", { text: "Datei mit Passwort und Zugangsdaten beschädigt" }),
+    h("p", { text: "Wenn die Seite meldet, dass die Datei mit Passwort und Zugangsdaten beschädigt ist, kannst du dich nicht mehr anmelden. Deine Einstellungen sind davon nicht betroffen. Lässt sich die Datei noch lesen, legt die Wandanzeige zur Sicherheit eine Kopie daneben ab; die Datei selbst bleibt unverändert. Ein neues Passwort kannst du erst festlegen, wenn sie beiseitegeräumt ist." }),
+    h("ol", {},
+      h("li", { text: "Die beschädigte Datei muss einmal beiseitegeräumt werden. Das geht nur am Pi selbst (SSH oder Tastatur); der Befehl steht in der Anleitung WIEDERHERSTELLEN." }),
+      h("li", { text: "Starte die Wandanzeige neu (Strom kurz trennen). Damit verschwindet der Hinweis auf dem Bildschirm." }),
+      h("li", { text: "Öffne danach diese Seite noch einmal über die Adresse des Pi im Heimnetz (dieselbe Adresse wie jetzt), tippe auf „Zum ersten Mal hier?“ und lege ein neues Passwort fest. Alexa kann in diesem Zustand nicht helfen: Der Schlüssel für die Alexa-Verbindung ist mit der Datei weg." }),
+      h("li", { text: "Trage danach die Schlüssel neu ein: auf der Seite „Verbindungen“ den Schlüssel für die Alexa-Verbindung (hast du ihn nicht mehr, einen neuen erzeugen und denselben Wert im Worker hinterlegen, siehe Anleitung WIEDERHERSTELLEN) und die Zugangsdaten für die Zug-Abfahrten, dazu die Zugangsdaten auf den Seiten Warnungen, Kalender und To-dos. Ohne den Schlüssel für die Alexa-Verbindung bleibt Alexa stumm." }))) };
+}
+
 const SEITEN = [
   ["anzeige", "Anzeige und Widgets", seiteAnzeige], ["linien", "Linien", seiteLinien], ["wege", "Wege", seiteWege],
   ["warnungen", "Warnungen", seiteWarnungen], ["fahrten", "Feste Fahrten", seiteFahrten], ["favoriten", "Favoriten", seiteFavoriten],
   ["schlaf", "Schlaf", seiteSchlaf], ["kalender", "Kalender", seiteKalender], ["todos", "To-dos", seiteTodos],
   ["verbindungen", "Verbindungen", seiteVerbindungen], ["status", "Status", () => seiteStatus("status")], ["sicherung", "Sicherung", () => seiteStatus("sicherung")],
+  ["hilfe", "Hilfe", seiteHilfe],
 ];
 
 // ---------- Speichern ----------
@@ -389,6 +410,8 @@ function fehlerZeigen(form, text, key) {
     ziel.querySelector(".fehler").textContent = rest;
     ziel.querySelectorAll("[data-key]").forEach(e => e.setAttribute("aria-invalid", "true"));
     ziel.scrollIntoView({ block: "center" });
+    const f = [...ziel.querySelectorAll("[data-key]")].find(e => !e.hidden);
+    if (f) f.focus({ preventScroll: true });
   } else {
     form.querySelector(".seitenfehler").textContent = text;
   }
@@ -434,9 +457,12 @@ function zeigeMenue() {
     SEITEN.map(([id, titel]) => h("a", { className: "menuepunkt", href: `#/${id}`, text: titel }))));
 }
 
+let ohneZustand = null; // zeichnet Anmeldung oder Fehlersatz neu, solange `zustand` fehlt
+
 function zeigeSeite() {
-  if (!zustand) return;
   const id = location.hash.replace(/^#\//, "");
+  // Ohne Daten (Anmeldung fehlt oder Datei beschädigt) geht nur die Hilfe: sie ist fester Text und braucht keine API
+  if (!zustand && id !== "hilfe") { if (ohneZustand) ohneZustand(); return; }
   const def = SEITEN.find(s => s[0] === id);
   if (!def) { zeigeMenue(); return; }
   zurueck.hidden = false;
@@ -453,11 +479,14 @@ function zeigeSeite() {
   }
   naechsteMeldung = "";
   inhalt.replaceChildren(section);
-  window.scrollTo(0, 0);
+  const meldung = section.querySelector(".meldung");
+  if (meldung && meldung.textContent) meldung.scrollIntoView({ block: "nearest" }); // Rückmeldung bleibt im Bild
+  else window.scrollTo(0, 0);
 }
 
 function zeigeLogin(hinweis) {
   zustand = null;
+  ohneZustand = () => zeigeLogin(hinweis);
   zurueck.hidden = true;
   const fehler = h("div", { id: "login-fehler", className: "fehler", role: "alert", text: hinweis && hinweis !== "Bitte anmelden." ? hinweis : "" });
   const pw = h("input", { type: "password", id: "pw", autocomplete: "current-password" });
@@ -493,7 +522,12 @@ async function laden() {
     zustand = await api("/api/einstellungen");
   } catch (x) {
     if (x.status === 403) zeigeLogin(x.text);
-    else inhalt.replaceChildren(h("p", { className: "fehler", role: "alert", text: x.text }));
+    else {
+      zurueck.hidden = true;
+      ohneZustand = () => { zurueck.hidden = true; inhalt.replaceChildren(h("p", { className: "fehler", role: "alert", text: x.text }), h("a", { className: "knopf", href: "#/hilfe", text: "Hilfe öffnen" })); };
+      ohneZustand();
+    }
+    if (location.hash === "#/hilfe") zeigeSeite();
     return;
   }
   zeigeSeite();

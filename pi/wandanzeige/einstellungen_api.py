@@ -193,9 +193,8 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
             raise _nein(web.HTTPForbidden, "Das Passwort ist schon gesetzt.")
         return angemeldet(setze_passwort(_gueltiges_passwort(pw)), uhr())
 
-    async def anmelden(request):
-        pw = (await _json(request)).get("passwort")
-        jetzt = uhr()
+    def pruefe_passwort(pw, jetzt) -> bytes:
+        """Gemeinsame Prüfung für Anmelden und worker_url: Sperre, Vergleich, Fehlversuch zählen."""
         pruefe_sperre(jetzt.timestamp())
         g = geheim()
         if not g.get("passwort_hash"):
@@ -205,7 +204,12 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
                 hmac.compare_digest(passwort_hash(pw, bytes.fromhex(g["passwort_salz"])), soll)):
             fehlversuche.append(jetzt.timestamp())
             raise _nein(web.HTTPForbidden, "Falsches Passwort.")
-        return angemeldet(soll, jetzt)
+        return soll
+
+    async def anmelden(request):
+        pw = (await _json(request)).get("passwort")
+        jetzt = uhr()
+        return angemeldet(pruefe_passwort(pw, jetzt), jetzt)
 
     async def passwort_neu(request):
         daten = await _json(request)
@@ -226,6 +230,11 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
 
     async def einstellungen_speichern(request):
         teil = await _json(request)
+        pw = teil.pop("passwort", None)
+        if "worker_url" in teil:  # sonst ließe sich mit einer gestohlenen Sitzung der Pi-Schlüssel umleiten
+            if pw is None:
+                raise _nein(web.HTTPForbidden, "Für die Worker-Adresse bitte das Passwort mitschicken.")
+            pruefe_passwort(pw, uhr())
         try:
             einstellungen.pruefe(teil)
             return web.json_response(await kern.speichere_einstellungen(teil))
@@ -255,7 +264,9 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
         return web.json_response([dataclasses.asdict(o) for o in orte])
 
     async def status(request):
-        return web.json_response(kern.status(uhr()))
+        # pausen: nur heutige und künftige (der Kern räumt Abgelaufenes nie ab); laufende Pause (V6-Zustand des Kerns); hinweise: sichtbarer Rückfall beim Laden der Einstellungen
+        return web.json_response({**kern.status(uhr()), "pausen": {k: v for k, v in getattr(kern, "pausen", {}).items() if v >= uhr().date().isoformat()},
+                                  "hinweise": [einstellungen.rueckfall_hinweis] if einstellungen.rueckfall_hinweis else []})
 
     def datei(name):
         async def liefern(request):
