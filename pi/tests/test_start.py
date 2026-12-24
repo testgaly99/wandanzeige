@@ -632,3 +632,26 @@ def test_demo_kern_ohne_drehbuch_bleibt_unveraendert(tmp_path):
     kern = demo.DemoKern.laden(tmp_path, demo.DemoQuellen(FakeUhr(START).jetzt), ausgaenge.Attrappe(), True,
                                sitzung=FakeSitzung())
     assert not isinstance(kern, demo.DrehbuchKern)
+
+
+@pytest.mark.parametrize("argv, erwartet", [(["--demo", "--port", "8099"], 8099), (["--demo"], 8081)])
+def test_demo_port_steht_in_den_demo_einstellungen(monkeypatch, argv, erwartet):
+    echt, gesehen = haupt.starte, []
+
+    async def spion(*a, **kw):  # öffnet in Wahrheit Port 0, damit der Test nie einen festen Port belegt
+        return await echt(*a, **{**kw, "port": 0})
+
+    async def bereit(lauf, stop):
+        gesehen.append(lauf.kern.einstellungen["port"])
+        stop.set()
+
+    monkeypatch.setattr(haupt, "starte", spion)
+    r(haupt.betrieb(haupt.baue_parser().parse_args(argv), host="127.0.0.1", bei_bereit=bereit))
+    assert gesehen == [erwartet]
+
+
+def test_port_ohne_demo_wird_mit_exit_2_abgelehnt(capsys):
+    with pytest.raises(SystemExit) as x:
+        haupt.main(["--port", "8099"])
+    assert x.value.code == 2
+    assert "--port gibt es nur mit --demo" in capsys.readouterr().err

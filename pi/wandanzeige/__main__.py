@@ -1,4 +1,4 @@
-"""Programmstart der Wandanzeige (A3.1): `python -m wandanzeige [--datenordner P] [--demo [--start ISO] [--tempo N]]`.
+"""Programmstart der Wandanzeige (A3.1): `python -m wandanzeige [--datenordner P] [--demo [--start ISO] [--tempo N] [--port N]]`.
 
 Verbindet die Teile: Kern (Takt alle 5 s), Server für Anzeige und Einstellungsseite, Brücke zum Worker.
 Neben `demo.py` die einzige Datei, die die echte Uhr liest (PF4); alle anderen bekommen `jetzt` übergeben.
@@ -172,6 +172,7 @@ def baue_parser() -> argparse.ArgumentParser:
     p.add_argument("--demo", action="store_true", help="Demo mit erfundenen Daten in einem eigenen, temporären Ordner")
     p.add_argument("--start", type=_iso, help="nur mit --demo: simulierte Startzeit (ISO, ohne Zone = Berlin; Standard: jetzt)")
     p.add_argument("--tempo", type=_tempo, help=f"nur mit --demo: Beschleunigung (Standard: {DEMO_TEMPO:g})")
+    p.add_argument("--port", type=int, help="nur mit --demo: Port der Demo (Standard: 8081)")
     return p
 
 
@@ -193,7 +194,7 @@ async def betrieb(args, *, host=HOST, port=None, bei_bereit=None, ip_funktion=he
         start, tempo = args.start or echte_uhr(), args.tempo or DEMO_TEMPO
         uhr = demo.beschleunigte_uhr(start, tempo)
         ordner = aufraeumen = Path(tempfile.mkdtemp(prefix="wandanzeige-demo-"))  # nie der echte Datenordner
-        demo.bereite_datenordner(ordner, start)
+        demo.bereite_datenordner(ordner, start, port=8081 if args.port is None else args.port)
         optionen = dict(quellen=demo.DemoQuellen(uhr), ausgaenge=echte_ausgaenge.Attrappe(), uhr_gestellt=True,
                         kern_klasse=demo.DrehbuchKern, takt_s=TAKT_S / tempo)
     else:
@@ -220,6 +221,8 @@ def main(argv=None, **kw) -> int:
     args = parser.parse_args(argv)
     if args.demo and args.datenordner:
         parser.error("--demo nutzt immer einen eigenen Ordner und lässt den echten Datenordner in Ruhe")
+    if args.port is not None and not args.demo:
+        parser.error("--port gibt es nur mit --demo; das Programm nimmt seinen Port aus den Einstellungen")
     if not args.demo and (args.start or args.tempo):
         parser.error("--start und --tempo gehören zu --demo")
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")

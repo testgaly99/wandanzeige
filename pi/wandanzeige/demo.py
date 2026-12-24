@@ -143,15 +143,15 @@ class DemoQuellen:
         return _ics(self.uhr())
 
 
-def demo_einstellungen(start: datetime) -> dict:
+def demo_einstellungen(start: datetime, port: int = 8081) -> dict:
     """Einstellungen der Demo: eine tägliche Fahrt, die der Warnung 30 Min. nach dem Start entgegenläuft. Der Schlaf
-    ist auf eine Minute geschrumpft, damit die Demo nie schwarz ist. Port 8081, damit sie neben dem echten Dienst läuft."""
+    ist auf eine Minute geschrumpft, damit die Demo nie schwarz ist. Port 8081 (oder `port`), damit sie neben dem echten Dienst läuft."""
     heim, ziel = demo_orte()
     fahrt = _erster_zug_ab(start.astimezone(UTC) + timedelta(minutes=30)).astimezone(BERLIN)
     return {"heimat": {"name": heim.name, "lat": heim.lat, "lon": heim.lon, "stop_id": heim.stop_id},
             "openboards_station": "demo", "repo_url": "https://example.invalid/demo", "fussweg_min": 5,
             "schlaf_ab": "00:00", "spaetestens_wach": "00:01", "feiertage_bayern": False,
-            "todoist_projekt": "Demo", "port": 8081, "bildschirm_methode": "schwarz",
+            "todoist_projekt": "Demo", "port": port, "bildschirm_methode": "schwarz",
             "voice_monkey_geraete": {"lampen": "demo-lampen", "ansage": "demo-ansage"},
             "feste_fahrten": [{"name": "Demo", "wochentage": list(range(7)), "zeit": fahrt.strftime("%H:%M"),
                                "ankunft": False, "ziel": {"name": ziel.name, "lat": ziel.lat, "lon": ziel.lon,
@@ -163,8 +163,8 @@ DEMO_GEHEIMNISSE = {"db_client_id": "demo-id", "db_api_key": "demo-key", "ntfy_t
                     "ics_1": "https://example.invalid/demo.ics"}
 
 
-def bereite_datenordner(ordner, start: datetime) -> None:
-    ein.speichere(ordner / "einstellungen.json", demo_einstellungen(start))
+def bereite_datenordner(ordner, start: datetime, port: int = 8081) -> None:
+    ein.speichere(ordner / "einstellungen.json", demo_einstellungen(start, port))
     ein.speichere_geheimnisse(ordner / "geheimnisse.json", dict(DEMO_GEHEIMNISSE))
 
 
