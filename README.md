@@ -27,7 +27,7 @@ python -m wandanzeige --demo
 Optionen (nur mit `--demo`): `--start 2027-03-01T07:00` setzt die simulierte Startzeit (ohne Zone gilt Berlin, Standard: jetzt), `--tempo 60` die Beschleunigung (Standard 60: eine echte Sekunde ist eine simulierte Minute, erlaubt sind Werte über 0 bis 10000). Beenden mit Strg+C.
 
 - Anzeige: `http://localhost:8081/anzeige` (nur von demselben Rechner erreichbar)
-- Einstellungsseite: `http://localhost:8081/einstellungen` (nur aus dem Heimnetz, mit Passwort; beim ersten Mal „Zum ersten Mal hier?“ wählen)
+- Einstellungsseite: `http://127.0.0.1:8081/einstellungen` (als Zahlen-Adresse, nicht `localhost`, sonst lehnt das Passwort-Setzen ab; nur aus dem Heimnetz, mit Passwort; beim ersten Mal „Zum ersten Mal hier?“ wählen)
 
 Der Port 8081 steht in den Demo-Einstellungen. Ohne `--demo` startet das Programm mit dem Datenordner `~/.local/share/wandanzeige` (änderbar mit `--datenordner`) und den Port aus den Einstellungen.
 
