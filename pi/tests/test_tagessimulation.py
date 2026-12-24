@@ -16,12 +16,13 @@ import pytest
 
 from conftest import FakeSitzung, FakeUhr
 from wandanzeige import ausgaenge, demo, einstellungen as ein
-from wandanzeige.kern import Kern
+from wandanzeige.kern import HINWEIS_TRANSITOUS, Kern
 from wandanzeige.modelle import BERLIN, UTC, Ansicht, Ort
+from wandanzeige.warnungen import HINWEIS_VOICE_MONKEY
 
 PROBEN = Path(__file__).resolve().parents[2] / "proben" / "verbrauch-simulation.json"
 WERKTAG, FRUEHJAHR, HERBST = date(2027, 3, 1), date(2027, 3, 28), date(2027, 10, 31)
-WARN, DASH, SCHLAF = Ansicht.WARNUNG, Ansicht.DASHBOARD, Ansicht.SCHLAF
+WARN, DASH, SCHLAF, ROUTE = Ansicht.WARNUNG, Ansicht.DASHBOARD, Ansicht.SCHLAF, Ansicht.ROUTE
 VORLAUF = timedelta(minutes=20)
 TITEL_WARNUNG = "Zeit zum Losgehen"
 
@@ -44,7 +45,7 @@ EINST = {"heimat": HEIM, "openboards_station": "8000000", "fussweg_min": 8, "rep
 GEHEIM = {"db_client_id": "test-id", "db_api_key": "test-key", "ntfy_thema": "test-thema",
           "voice_monkey_token": "test-token-123", "todoist_token": "test-todoist",
           "ics_1": "https://example.invalid/k1.ics"}
-Probe = namedtuple("Probe", "u ansicht offen route")
+Probe = namedtuple("Probe", "u ansicht offen route frische")  # frische nur in WARNUNG und ROUTE, sonst None
 
 
 def u(tag, h, m, s=0, fold=0):
@@ -92,8 +93,9 @@ class Sim:
                 await self.kern.takt(jetzt)
                 if self.q.aufrufe["openboards"] != abrufe and vor in (DASH, SCHLAF):
                     self.verstoesse.append((zeit, vor))  # Abfahrten abgerufen, ohne dass sie jemand sehen wollte
-                self.proben.append(Probe(zeit, self.kern._ansicht(jetzt), self.kern.abfahrten_offen,
-                                         self.kern.route is not None))
+                a = self.kern._ansicht(jetzt)
+                frische = self.kern.anzeige_daten(jetzt)["frische"] if a in (WARN, ROUTE) else None
+                self.proben.append(Probe(zeit, a, self.kern.abfahrten_offen, self.kern.route is not None, frische))
                 self.letzte = jetzt
                 self.uhr.vor(sekunden=5)
         t0 = time.perf_counter()
@@ -210,6 +212,52 @@ def test_routenabfragen_und_kontingente_bleiben_unter_den_grenzen(tage, tag):
     assert len(sim.protokoll("voice_monkey")) <= 2 * len(ERWARTUNG[tag]["warnungen"])
 
 
+def falsch_veraltet(proben):
+    """I5: ohne Störung nie „veraltet“ in WARNUNG oder ROUTE. Erlaubt ist nur „Fahrt vorbei“ (Route nicht mehr erreichbar,
+    die alten Statustexte bleiben grau)."""
+    return [(p.u, p.ansicht, p.frische) for p in proben if p.frische and p.frische["veraltet"]
+            and not (p.ansicht is ROUTE and p.frische["text"] == "Fahrt vorbei")]
+
+
+@pytest.mark.parametrize("tag", list(ERWARTUNG))
+def test_ohne_stoerung_nie_veraltet_in_warnung_oder_route(tage, tag):  # A4.4 I5
+    assert [p for p in tage[tag].proben if p.ansicht is WARN] and falsch_veraltet(tage[tag].proben) == []
+
+
+def test_offene_route_frisch_bis_zur_losgehzeit_dann_fahrt_vorbei(tmp_path):  # A4.4 I5 (b), I4
+    route_ziel = Ort(**ziel("Musterhausen West", "w"))
+    sim = tageslauf(tmp_path, WERKTAG, "route", bis=u(WERKTAG, 12, 0), start=datetime(2027, 3, 1, 11, 0, tzinfo=BERLIN),
+                    aktionen={u(WERKTAG, 11, 0): lambda s, j: s.kern.frage_route(route_ziel, None, False, True, j)})
+    route = [p for p in sim.proben if p.ansicht is ROUTE]
+    assert len(route) == len(sim.proben) and falsch_veraltet(sim.proben) == []
+    vorbei = [p.u for p in route if p.frische["text"] == "Fahrt vorbei"]
+    assert vorbei and vorbei[0] == u(WERKTAG, 11, 20)  # 11:07 ist um 11:00 nicht erreichbar: Plan A 11:27, los 11:19
+    assert all(p.frische["text"] == "Fahrt vorbei" for p in route if p.u >= vorbei[0])
+    assert sim.q.plan_je_ziel["Musterhausen West"] == 4  # 11:00, 11:05, 11:10, 11:15; danach nicht mehr
+
+
+def test_kontingente_nahe_der_grenze_bildschirm_und_handy_laufen_weiter(tmp_path):  # A3.1 M5, Review-Fokus 5
+    """Transitous bei 640/650, Voice Monkey bei 180 (Stopp), ntfy bei 195/200: Die Warnung kommt trotzdem (Wand und
+    Handy, nach Fahrplan), Lampen und Ansage pausieren, jeder Hinweis genau einmal."""
+    def fuelle(s, j):
+        for name, n in (("transitous", 640), ("voice_monkey", 180), ("ntfy", 195)):
+            for _ in range(n):
+                s.kern.kontingente[name].zaehle(j)
+    sim = tageslauf(tmp_path, WERKTAG, "grenze", bis=u(WERKTAG, 8, 0), start=datetime(2027, 3, 1, 6, 0, tzinfo=BERLIN),
+                    aktionen={u(WERKTAG, 6, 0): fuelle})
+    assert bloecke(sim.proben, WARN) == ERWARTUNG[WERKTAG]["warnungen"]  # die Wand warnt wie sonst
+    assert any(p.frische["veraltet"] for p in sim.proben if p.ansicht is WARN)  # aber grau: keine frischen Daten
+    texte = [(e[1], e[2]) for e in sim.protokoll("handy")]
+    assert [t for t, _ in texte].count(TITEL_WARNUNG) == 1
+    assert ("Zeit zum Losgehen", "Ohne aktuelle Daten: Geh um 07:19 los (Fahrplan).") in texte
+    assert [x for _, x in texte].count(HINWEIS_TRANSITOUS) == 1 and [x for _, x in texte].count(HINWEIS_VOICE_MONKEY) == 1
+    assert sim.protokoll("voice_monkey") == []
+    assert sim.kern.kontingente["transitous"].stand(sim.letzte) == 650 == sim.q.aufrufe["transitous_plan"] + 640
+    stand = {k["name"]: k for k in sim.kern.status(sim.letzte)["kontingente"]}  # Einstellungsseite (V5)
+    assert stand["voice_monkey"]["stand"] >= stand["voice_monkey"]["stopp_bei"]
+    assert "Transitous" in sim.kern.anzeige_daten(sim.letzte)["hinweis"]
+
+
 def test_werktagsfahrt_fuhr_nur_am_werktag(tage):
     assert set(tage[WERKTAG].q.plan_je_ziel) == {"Musterhausen Nord"}
     for tag in (FRUEHJAHR, HERBST):
@@ -310,7 +358,7 @@ def test_herbstnacht_schlaf_loest_einmal_um_01_00_aus_und_nicht_in_der_zweiten_s
     assert zu_nacht and not any(zu_nacht)  # um 01:00 (CEST) genau einmal geschlossen, nicht „gar nicht“
     assert wieder_offen and all(wieder_offen)  # nicht noch einmal geschlossen, als es um 02:00 CET wieder 02:00 wurde
     assert any(x.u == u(HERBST, 2, 0, 0, fold=1) for x in p)  # die zweite Stunde kam tatsächlich vor
-    assert all(x.route for x in p if x.u >= u(HERBST, 2, 46))
+    assert not any(x.route for x in p if x.u >= u(HERBST, 2, 46))  # die Route endete mit dem Start (A4.4-R1)
     assert herbstnacht.kern._schlaf_am == "2027-10-31"
 
 

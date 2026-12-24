@@ -3,7 +3,7 @@
 Zeitregel: Rechnen und Vergleichen nur über UTC (_u), Berlin nur für Anzeige und Wanduhr-Regeln.
 """
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from typing import Literal, Optional
 
@@ -102,9 +102,13 @@ class Ereignis:
 def _anker(f: UeberwachteFahrt) -> tuple[datetime, datetime]:
     """(erste, letzte Abfahrt) in UTC. Ohne Verbindung: Näherung aus der Wunschzeit."""
     if f.verbindung is None:
-        # Startwert: bei Ankunftszeit rechnen wir mit 45 Min. Fahrt, bis die erste Abfrage da ist
-        d = _u(f.zeit) - (timedelta(minutes=45) if f.ankunft else timedelta())
-        return d, d
+        z = _u(f.zeit)
+        if not f.ankunft:
+            return z, z
+        # Startwert: bei Ankunftszeit bis zu 3 h Fahrt, bis die erste Abfrage da ist (danach gilt die echte Abfahrt).
+        # Die erste Abfrage kommt so 4,5 h vorher und reicht für Fahrten bis gut 4 h (A1.7 M7). Ohne Antwort
+        # wird bis zur geschätzten Abfahrt 45 Min. vor der Ankunft weiter gefragt, dort hängt die späte Meldung (R15).
+        return z - timedelta(hours=3), z - timedelta(minutes=45)
     fa = _fahrten(f.verbindung)
     return _u(_ab(fa[0])), _u(_ab(fa[-1]))
 
@@ -122,6 +126,7 @@ def naechste_abfrage(f: UeberwachteFahrt, jetzt: datetime, vorlauf_min: int = 20
     immer ein Rasterpunkt; der Kern übergibt e["warnvorlauf_min"]. Zustandslos: das Raster hängt
     an der Live-Zeit, verschiebt sich also mit der Verspätung. Unterwegs (Marke UNTERWEGS) gilt
     der 5-Min.-Takt rückwärts ab der letzten Abfahrt, auch wenn `f.verbindung` erst am Umstiegsort beginnt.
+    Ohne Verbindung zu einer Ankunftszeit gelten die Näherungen aus `_anker`, dazu die späte Meldezeit als Punkt.
     """
     d, l = _anker(f)
     j = _u(jetzt)
@@ -131,6 +136,8 @@ def naechste_abfrage(f: UeberwachteFahrt, jetzt: datetime, vorlauf_min: int = 20
         schritt = timedelta(minutes=5)  # kleinster Punkt l - k*5 Min. nach j, ohne Schleife (R8)
         return (l - ((l - j - timedelta(microseconds=1)) // schritt) * schritt).astimezone(BERLIN)
     punkte, t = [d - timedelta(minutes=vorlauf_min)], d - timedelta(minutes=90)
+    if f.verbindung is None:
+        punkte.append(l - timedelta(minutes=vorlauf_min))  # späte Meldezeit ohne Verbindung (R15)
     while t < d - timedelta(minutes=25):
         punkte.append(t)
         t += timedelta(minutes=10)
@@ -298,8 +305,8 @@ def bewerte(f: UeberwachteFahrt, neu: list[Verbindung], jetzt: datetime, e: dict
 
     `neu` muss die restlichen Fahrten abdecken: vor der ersten Abfahrt die ganze Verbindung,
     danach ab dem Umstiegsort. Eine noch nicht abgefahrene Fahrt, die in `neu` fehlt, gilt erst als
-    geplatzt, wenn sie in zwei Antworten in Folge fehlt. Leeres `neu` (Quelle ohne Antwort) ergibt
-    keine Meldung außer ENDE und zählt nicht als Antwort.
+    geplatzt, wenn sie in zwei Antworten in Folge fehlt. Leeres `neu` (Quelle ohne Antwort) zählt
+    nicht als Antwort; es ergibt nur ENDE oder, zur Warnzeit ohne bisherige Warnung, die Warnung nach Fahrplan.
     Vor der Warnzeit gibt es nie ein Ereignis. Ist Plan A schon vorher geplatzt, folgt die Fahrt
     sofort Plan B (auch das Abfrageraster), und zu dessen Warnzeit kommt PLAN_B statt WARNUNG_START.
     VERSPAETUNG betrifft nur die Losgehzeit vor der ersten Abfahrt (Änderung ab MELDESCHWELLE_MIN
@@ -310,10 +317,11 @@ def bewerte(f: UeberwachteFahrt, neu: list[Verbindung], jetzt: datetime, e: dict
     j = _u(jetzt)
     if f.verbindung is None:
         if not neu:
-            return []
+            return _ohne_daten(f, j, e)
         wunsch = _u(f.zeit)
         f.verbindung = (_nach_ankunft(neu, wunsch) if f.ankunft
                         else min(neu, key=lambda c: abs(_u(_ab(_fahrten(c)[0])) - wunsch)))
+        f.gemeldet.discard("KEINE_VERBINDUNG")  # „keine Verbindungsdaten“ ist erledigt, es folgt die normale Warnung
     alt = f.verbindung
     treffer = _finde(alt, neu, jetzt)
     if treffer is not None:
@@ -323,7 +331,7 @@ def bewerte(f: UeberwachteFahrt, neu: list[Verbindung], jetzt: datetime, e: dict
         f.gemeldet.add("ENDE")
         return [Ereignis("ENDE", "Die Verbindung ist vorbei.")]
     if not neu:
-        return []
+        return _ohne_daten(f, j, e)
     erste = _u(_ab(_fahrten(alt)[0]))
     if j >= erste and not _fahrten(alt)[0].ausfall:
         f.gemeldet.add("UNTERWEGS")  # bleibt, auch wenn später Plan B ab dem Umstiegsort gilt
@@ -363,6 +371,30 @@ def bewerte(f: UeberwachteFahrt, neu: list[Verbindung], jetzt: datetime, e: dict
         return []
     _setze_los(f, v, e)
     return [Ereignis("VERSPAETUNG", f"Änderung: {_plan_text(v, e)}")]
+
+
+def _ohne_daten(f: UeberwachteFahrt, j: datetime, e: dict) -> list[Ereignis]:
+    """Keine Antwort der Quelle (Ausfall, Kontingent leer): zur Warnzeit trotzdem warnen, nach Fahrplan (I1, Design §10).
+    Gemeldet wird die Fahrplan-Losgehzeit; liefert die Quelle später eine andere, kommt sie als Änderung."""
+    erste, letzte = _anker(f)
+    if f.verbindung is None and f.ankunft:  # ohne Verbindung keine Losgehzeit zu einer Ankunftszeit
+        # eigene späte Meldezeit, geschätzte Abfahrt − Vorlauf (R15). Ohne WARNUNG_START: eine später
+        # gefundene Verbindung warnt zu ihrer echten Warnzeit; die Marke sperrt die Wiederholung.
+        if "KEINE_VERBINDUNG" in f.gemeldet or not letzte - timedelta(minutes=e["warnvorlauf_min"]) <= j < letzte:
+            return []
+        f.gemeldet.add("KEINE_VERBINDUNG")
+        return [Ereignis("KEINE_VERBINDUNG", "Keine Verbindungsdaten, bitte selbst prüfen.")]
+    if "WARNUNG_START" in f.gemeldet or not _u(warnzeit(f, e)) <= j < erste:
+        return []
+    f.gemeldet.add("WARNUNG_START")
+    if f.verbindung is not None:  # eine Zeit für alles (R15): die Wand zeigt dieselbe Fahrplanzeit, „keine Prognose“
+        f.verbindung = Verbindung(tuple(replace(a, ab_ist=None, an_ist=None, echtzeit=False)
+                                        for a in f.verbindung.abschnitte))
+    ab = f.zeit if f.verbindung is None else _fahrten(f.verbindung)[0].ab_soll
+    los = _u(ab) - timedelta(minutes=e["fussweg_min"])
+    f.gemeldet -= _marken(f, "LOS:")
+    f.gemeldet.add(f"LOS:{los.isoformat()}|ohne")
+    return [Ereignis("WARNUNG_START", f"Ohne aktuelle Daten: Geh um {_hm(los)} los (Fahrplan).")]
 
 
 def _melde_plan_b(f, b, grund, alte, unterwegs, e) -> list[Ereignis]:
@@ -415,9 +447,10 @@ def _ersatz(f, alt, treffer, neu, jetzt, e, unterwegs, weg) -> list[Ereignis]:
 
 
 def kanaele(ereignis: Ereignis, e: dict, kontingente: dict, jetzt: datetime,
-            gemeldet: Optional[set] = None) -> set[str]:
+            gemeldet: Optional[set] = None, unterwegs: bool = False) -> set[str]:
     """Kanäle für ein Ereignis. Zählt nicht: wer sendet, ruft `zaehle` auf.
 
+    `unterwegs` (Marke UNTERWEGS der Fahrt): nur Bildschirm und Handy, zu Hause hört niemand zu (F3).
     Ist Voice Monkey am Stopp und wären Lampen/Ansage dran gewesen, steht zusätzlich
     "hinweis_voice_monkey" im Ergebnis (Text: HINWEIS_VOICE_MONKEY, geht aufs Handy), aber nur,
     wenn "handy" im Ergebnis ist. `gemeldet` ist das dauerhafte, fahrtübergreifende Set aus
@@ -426,7 +459,7 @@ def kanaele(ereignis: Ereignis, e: dict, kontingente: dict, jetzt: datetime,
     """
     if ereignis.art == "ENDE":
         wunsch = {"bildschirm"}
-    elif ereignis.art == "VERSPAETUNG":
+    elif ereignis.art == "VERSPAETUNG" or unterwegs:
         wunsch = {"bildschirm", "handy"}
     else:
         wunsch = {"bildschirm", "handy", "lampen", "ansage"}

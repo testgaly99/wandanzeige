@@ -354,6 +354,51 @@ def test_start_nicht_doppelt_und_leere_antwort_still():
     assert bewerte(f, [], T(12, 0), e) == []
 
 
+def test_leere_antwort_zur_warnzeit_ergibt_warnung_ohne_aktuelle_daten():  # A4.4 I1
+    e, v = E(), Verbindung((S9(ist=0),))
+    f = fahrt(v)
+    assert bewerte(f, [], T(11, 56), e) == []  # vor der Warnzeit nichts
+    assert bewerte(f, [], T(11, 57), e) == [Ereignis("WARNUNG_START", "Ohne aktuelle Daten: Geh um 12:09 los (Fahrplan).")]
+    assert bewerte(f, [], T(11, 59), e) == []  # nicht doppelt
+    assert bewerte(f, [v], T(12, 1), e) == []  # Daten wieder da, gleiche Losgehzeit: nichts Neues
+    ev = bewerte(f, [Verbindung((S9(ist=5),))], T(12, 3), e)
+    assert [x.art for x in ev] == ["VERSPAETUNG"] and "Geh um 12:14 los" in ev[0].text
+    g = fahrt(Verbindung((S9(ist=5),)))  # zuletzt bekannt: +5; ohne aktuelle Daten gilt der Fahrplan
+    assert bewerte(g, [], T(12, 2), e)[0].text == "Ohne aktuelle Daten: Geh um 12:09 los (Fahrplan)."
+    a = g.verbindung.abschnitte[0]  # eine Zeit für alles (R15): die Wand liest die Soll-Kopie
+    assert (a.ab_soll, a.ab_ist, a.an_ist, a.echtzeit) == (T(12, 17), None, None, False)
+    assert bewerte(g, [Verbindung((S9(ist=5),))], T(12, 4), e)[0].text.startswith("Änderung: Geh um 12:14 los")
+    h = fahrt(Verbindung((S9(ist=0), BUS())))
+    assert bewerte(h, [], T(12, 20), e) == []  # nach der ersten Abfahrt keine Warnung für Vergangenes
+
+
+def test_feste_fahrt_ohne_je_erhaltene_verbindung_zur_warnzeit():  # A4.4 I1
+    e = E()
+    f = feste_fahrten_heute(_fest(), date(2027, 6, 1), {})[0]  # Abfahrt 07:27
+    assert bewerte(f, [], T(7, 7), e) == [Ereignis("WARNUNG_START", "Ohne aktuelle Daten: Geh um 07:19 los (Fahrplan).")]
+    assert bewerte(f, [Verbindung((S9(ab=T(7, 27), ist=0),))], T(7, 9), e) == [] and f.verbindung is not None
+
+
+def test_feste_ankunftsfahrt_ohne_daten_meldet_spaet_und_warnt_nach_erholung_normal():  # A4.4 R15 (Review I1)
+    e, v = E(), Verbindung((S9(ab=T(6, 48), ist=0),))  # an 07:12, echte Warnzeit 06:28
+    f = fahrt(None, art="fest", zeit=T(7, 27), ankunft=True)  # Ankunftszeit: keine Losgehzeit ohne Daten
+    assert bewerte(f, [], T(4, 7), e) == []  # Abfrage-Anker −3 h ist keine Meldezeit: nachts kein Alarm
+    assert bewerte(f, [v], T(5, 0), e) == [] and f.verbindung is v
+    assert bewerte(f, [], T(6, 22), e) == []  # Verbindung bekannt: kein „keine Verbindungsdaten“
+    assert [x.art for x in bewerte(f, [v], T(6, 28), e)] == ["WARNUNG_START"]
+    g = fahrt(None, art="fest", zeit=T(7, 27), ankunft=True)
+    assert bewerte(g, [], T(4, 7), e) == bewerte(g, [], T(6, 21), e) == []
+    assert bewerte(g, [], T(6, 22), e) == [Ereignis("KEINE_VERBINDUNG", "Keine Verbindungsdaten, bitte selbst prüfen.")]
+    assert bewerte(g, [], T(6, 24), e) == [] and "WARNUNG_START" not in g.gemeldet  # nicht doppelt
+    assert bewerte(g, [v], T(6, 26), e) == []  # Verbindung gefunden, vor ihrer Warnzeit
+    assert bewerte(g, [v], T(6, 28), e) == [Ereignis("WARNUNG_START", "Geh um 06:40 los, die S9 fährt um 06:48.")]
+    assert bewerte(g, [v], T(6, 30), e) == bewerte(g, [v], T(6, 32), e) == []  # kein „klappt wieder“ hinterher
+    # das Raster fragt bis zur geschätzten Abfahrt (07:27 − 45 Min.) weiter, die späte Meldezeit ist ein Rasterpunkt
+    h = fahrt(None, art="fest", zeit=T(7, 27), ankunft=True)
+    assert naechste_abfrage(h, T(4, 27)) == T(4, 32) and naechste_abfrage(h, T(6, 42)) is None
+    assert naechste_abfrage(h, T(6, 22), 18) == T(6, 24)  # auch abseits des 5-Min.-Takts
+
+
 def test_start_nach_abfahrt_wird_still_uebersprungen():
     v = Verbindung((S9(ist=0),))
     f = fahrt(v)  # z. B. Neustart nach Stromausfall nach der Abfahrt
@@ -404,6 +449,16 @@ def test_verspaetung_nicht_auf_lampen_und_ansage():
     assert kanaele(Ereignis("WARNUNG_START", "x"), e, k, j) == {"bildschirm", "handy", "lampen", "ansage"}
     assert kanaele(Ereignis("PLAN_B", "x"), e, k, j) == {"bildschirm", "handy", "lampen", "ansage"}
     assert kanaele(Ereignis("ENDE", "x"), e, k, j) == {"bildschirm"}
+
+
+def test_unterwegs_nur_bildschirm_und_handy():  # A4.4 F3: zu Hause hört niemand zu, Voice Monkey sparen
+    e, k, j = E(), kont(), T(12, 30)
+    for art in ("PLAN_B", "KEINE_VERBINDUNG"):
+        assert kanaele(Ereignis(art, "x"), e, k, j, unterwegs=True) == {"bildschirm", "handy"}
+    assert kanaele(Ereignis("ENDE", "x"), e, k, j, unterwegs=True) == {"bildschirm"}
+    for _ in range(180):
+        k["voice_monkey"].zaehle(j)
+    assert kanaele(Ereignis("PLAN_B", "x"), e, k, j, set(), unterwegs=True) == {"bildschirm", "handy"}  # kein Hinweis
 
 
 def test_kanaele_schalter_aus():
@@ -488,6 +543,14 @@ def test_feste_fahrt_mit_ankunft_nimmt_spaeteste_rechtzeitige():
     g = fahrt(None, art="fest", zeit=T(7, 27), ankunft=True)
     bewerte(g, [v52, v32], T(6, 0), e)
     assert g.verbindung is v32  # keine rechtzeitige: die früheste
+
+
+def test_feste_ankunftsfahrt_erste_abfrage_reicht_fuer_lange_fahrten():  # A4.4 Z. 13 (A1.7 M7)
+    g = fahrt(None, art="fest", zeit=T(13, 0), ankunft=True)
+    erste = naechste_abfrage(g, datetime(2000, 1, 1, tzinfo=UTC))
+    assert erste == T(8, 30)  # vorläufiger Anker 3 h vor der Ankunft, Raster ab D-90
+    lang = Verbindung((A("zug", "ICE 1", "a", "b", T(9, 0), T(12, 55), ist=0),))  # fast 4 h Fahrt
+    assert erste <= warnzeit(fahrt(lang, zeit=T(9, 0)), E()) == T(8, 40)  # die erste Abfrage kommt vor der Warnzeit
 
 
 # --- Abfragetakt ------------------------------------------------------------

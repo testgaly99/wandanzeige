@@ -9,6 +9,7 @@ import copy
 import dataclasses
 import json
 import logging
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -32,7 +33,6 @@ log = logging.getLogger(__name__)
 
 INTERVALL_S = {"abfahrten": 60, "kalender": 15 * 60, "todos": 5 * 60, "route": 5 * 60}
 KALENDER_GRENZE_MIN, TODOS_GRENZE_MIN, WARNUNG_GRENZE_MIN = 30, 10, 6  # Startwerte (2x Takt, 5-Min.-Raster + Puffer)
-RASTER_VORLAUF = timedelta(minutes=90)  # Beginn des Fahrt-Rasters vor der ersten Abfahrt (wie warnungen.naechste_abfrage)
 KALENDER_TAGE = 7
 ANZAHL = {"klein": 3, "mittel": 5, "gross": 8}
 QUELLE_TEXT = "Verbindungsdaten: Transitous – transitous.org/sources"
@@ -46,6 +46,7 @@ WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samsta
 MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
           "Oktober", "November", "Dezember")
 EPOCHE = datetime(2000, 1, 1, tzinfo=UTC)
+GEWARNT = {"WARNUNG_START", "KEINE_VERBINDUNG"}  # schon gemeldet (R15: auch ohne WARNUNG_START)
 
 
 def _u(t: datetime) -> datetime:
@@ -117,37 +118,36 @@ class Route:
     plan_a: Verbindung
     plan_b: Optional[Verbindung]
     erfolg: datetime
-    gestartet: Optional[str] = None  # Id der überwachten Fahrt
 
     def als_dict(self) -> dict:
         return {"ziel": _ort_dict(self.ziel), "zeit": self.zeit.isoformat() if self.zeit else None,
                 "ankunft": self.ankunft, "heim": self.heim, "plan_a": _v_dict(self.plan_a),
-                "plan_b": _v_dict(self.plan_b), "erfolg": self.erfolg.isoformat(), "gestartet": self.gestartet}
+                "plan_b": _v_dict(self.plan_b), "erfolg": self.erfolg.isoformat()}
 
     @classmethod
     def aus_dict(cls, d: dict) -> "Route":
         return cls(Ort(**d["ziel"]), zu_berlin(d["zeit"]) if d["zeit"] else None, d["ankunft"], d["heim"],
-                   _v_aus(d["plan_a"]), _v_aus(d["plan_b"]), zu_berlin(d["erfolg"]), d["gestartet"])
+                   _v_aus(d["plan_a"]), _v_aus(d["plan_b"]), zu_berlin(d["erfolg"]))
 
 
 def _filter_norm(f) -> Optional[str]:
+    """Sprachfilter (Kanonwerte von FILTER_TEXT) in die Form von `filtere`: „nur Busse“ → "bus", „nur Bus 999“ → "999"."""
     if not f or not f.strip():
         return None
-    s = f.strip()
+    s = re.sub(r"^nur\s+", "", f.strip(), flags=re.I)
+    s = re.sub(r"^(bus|linie)\s+(?=\S*\d)", "", s, flags=re.I)  # nur vor einer Liniennummer
     return {"bus": "bus", "busse": "bus", "zug": "zug", "züge": "zug", "zuege": "zug"}.get(s.lower(), s)
 
 
 class Kern:
     def __init__(self, einstellungen, geheimnisse, zustand_pfad, quellen, ausgaenge, uhr_gestellt, *,
-                 sitzung=None, einstellungen_pfad=None, geheimnisse_pfad=None, einstellungen_url=None,
-                 geheimnisse_defekt=False):
+                 sitzung=None, einstellungen_url=None, geheimnisse_defekt=False):
         self.einstellungen = einstellungen
         self.geheimnisse = self._bereinige(geheimnisse)
         self.geheimnisse_defekt = geheimnisse_defekt
         self.zustand_pfad = Path(zustand_pfad)
-        ordner = self.zustand_pfad.parent
-        self.einstellungen_pfad = Path(einstellungen_pfad or ordner / "einstellungen.json")
-        self.geheimnisse_pfad = Path(geheimnisse_pfad or ordner / "geheimnisse.json")
+        self.einstellungen_pfad = self.zustand_pfad.parent / "einstellungen.json"
+        self.geheimnisse_pfad = self.zustand_pfad.parent / "geheimnisse.json"
         self.einstellungen_url = einstellungen_url
         self.q, self.aus, self.uhr_gestellt, self._sitzung = quellen, ausgaenge, uhr_gestellt, sitzung
         self.einmal_code = EinmalCode()
@@ -165,6 +165,7 @@ class Kern:
         # nur im Speicher
         self.abfahrten_offen, self.filter, self.overlay = False, None, None
         self.auswahl: list[Ort] = []
+        self.zuletzt_gestartet: Optional[Route] = None  # für die Antwort auf „Favorit starten“ (befehle, M4)
         self.qr = self.code = None
         self.ab_cache: dict[str, tuple[list[Abfahrt], datetime]] = {}
         self.kal: dict[str, tuple[list, datetime]] = {}
@@ -273,25 +274,32 @@ class Kern:
     def _temp(self, key, text, jetzt, minuten=10):
         self._temp_h[key] = (text, _u(jetzt) + timedelta(minutes=minuten))
 
-    def _az(self) -> ans.Zustand:
-        return ans.Zustand(self.uhr_gestellt, tuple(f.id for f in self._aktive()), self.route,
+    def _az(self, jetzt) -> ans.Zustand:
+        return ans.Zustand(self.uhr_gestellt, tuple(f.id for f in self._aktive(jetzt)), self.route,
                            self.abfahrten_offen, self.filter, self.overlay, self.geweckt_am)
 
     def _ansicht(self, jetzt) -> Ansicht:
-        return ans.waehle_ansicht(self._az(), jetzt, self.einstellungen)
+        return ans.waehle_ansicht(self._az(jetzt), jetzt, self.einstellungen)
 
-    def _aktive(self) -> list[UeberwachteFahrt]:
+    @staticmethod
+    def _bevor(f, jetzt) -> bool:
+        """Noch nicht losgefahren. Nur solche Fahrten zeigt die Warnansicht (Design §6: sie endet mit der Abfahrt);
+        Überwachung und Handy laufen über `self.fahrten` weiter (I6)."""
+        fa = _fahrten(f.verbindung) if f.verbindung is not None else []
+        return bool(fa) and "UNTERWEGS" not in f.gemeldet and _u(jetzt) < _u(fa[0].ab_ist or fa[0].ab_soll)
+
+    def _aktive(self, jetzt) -> list[UeberwachteFahrt]:
         return [f for f in self.fahrten if "WARNUNG_START" in f.gemeldet and "ENDE" not in f.gemeldet
-                and f.verbindung is not None and _fahrten(f.verbindung)]
+                and self._bevor(f, jetzt)]
 
     def _entferne(self, fid):
+        if any(f.id == fid and f.art == "fest" and f.gemeldet & (GEWARNT | {"ENDE"}) for f in self.fahrten):
+            self.gemeldet.add("FEST:" + fid)  # Tagesmarke: heute nicht neu anlegen, sonst käme die Warnung doppelt (M2)
         self.fahrten = [f for f in self.fahrten if f.id != fid]
         self.starts.pop(fid, None)
         self.warntexte.pop(fid, None)
         self._fahrt_letzte.pop(fid, None)
         self._fahrt_erfolg.pop(fid, None)
-        if self.route and self.route.gestartet == fid:
-            self.route.gestartet = None
 
     # --- Takt ----------------------------------------------------------------------
     async def takt(self, jetzt: datetime) -> None:
@@ -312,7 +320,7 @@ class Kern:
         tag = lokal.date() if lokal.time().replace(tzinfo=None) >= ans._hhmm(self.einstellungen["schlaf_ab"]) \
             else lokal.date() - timedelta(days=1)
         if self._schlaf_am != tag.isoformat():
-            z = ans.schlafbeginn(self._az())
+            z = ans.schlafbeginn(self._az(jetzt))
             self.route, self.abfahrten_offen, self.filter = z.route, z.abfahrten_offen, z.filter
             self._schlaf_am = tag.isoformat()
             self._speichere()
@@ -322,37 +330,31 @@ class Kern:
         if self._feste_am == heute.isoformat():
             return
         self._feste_am = heute.isoformat()
+        self.gemeldet -= {m for m in self.gemeldet if m.startswith("FEST:") and f":{heute.isoformat()}:" not in m}
         for f in feste_fahrten_heute(self.einstellungen, heute, self.pausen):
-            if _u(f.zeit) >= _u(jetzt) and all(x.id != f.id for x in self.fahrten):  # Vergangenes nicht mehr
+            if _u(f.zeit) >= _u(jetzt) and "FEST:" + f.id not in self.gemeldet \
+                    and all(x.id != f.id for x in self.fahrten):  # Vergangenes nicht mehr
                 self.fahrten.append(f)
         self._speichere()
+
+    def _feste_neu(self):
+        """Feste Fahrten im nächsten Takt neu laden (wirkt noch heute, M2). Schon gewarnte bleiben stehen."""
+        for f in [f for f in self.fahrten if f.art == "fest" and not f.gemeldet & GEWARNT]:
+            self._entferne(f.id)
+        self._feste_am = None
 
     async def _abrufe(self, jetzt):
         a = self._ansicht(jetzt)
         e = self.einstellungen
-        fa = _fahrten(self.route.plan_a) if self.route else []
-        bevor = bool(fa) and _u(fa[0].ab_ist or fa[0].ab_soll) > _u(jetzt)  # Abfahrt der offenen Route steht bevor
-        route_frei = self.route is not None and self._route_ohne_raster(jetzt)
+        bevor = self.route is not None and self._erreichbar(self.route.plan_a, jetzt)
         plan = (("abfahrten", self._hole_abfahrten_alle, True),
                 ("kalender", self._hole_kalender, bool(self._kalender_urls())),
                 ("todos", self._hole_todos, bool(self.geheimnisse.get("todoist_token") and e["todoist_projekt"])),
-                ("route", self._hole_route, route_frei))
+                ("route", self._hole_route, self.route is not None))
         for q, hole, konfiguriert in plan:
             if konfiguriert and brauche_abruf(q, a, self._letzter.get(q), jetzt, e, route_bevorsteht=bevor):
                 self._letzter[q] = jetzt
                 await hole(jetzt)
-
-    def _route_ohne_raster(self, jetzt) -> bool:
-        """Offene Route: abrufen, solange kein Fahrt-Raster läuft. Ab D-90 der gestarteten Fahrt fragt nur das
-        Raster, damit in keinem 5-Min.-Fenster beide ausgehen (D-62, A2.1-R4)."""
-        f = next((x for x in self.fahrten if x.id == self.route.gestartet and x.verbindung is not None), None)
-        if f is None or not _fahrten(f.verbindung):
-            return True
-        if f.id in self._fahrt_letzte:  # Raster hat begonnen: bleibt so, auch wenn die Abfahrt später rutscht
-            return False
-        vorlauf = max(RASTER_VORLAUF, timedelta(minutes=self.einstellungen["warnvorlauf_min"]))
-        erste = _fahrten(f.verbindung)[0]  # Route-Abruf endet ein Intervall vor dem frühesten Rasterpunkt (N2)
-        return _u(jetzt) < _u(erste.ab_ist or erste.ab_soll) - vorlauf - timedelta(seconds=INTERVALL_S["route"])
 
     # --- Abfahrten -----------------------------------------------------------------
     async def _abfahrten_von(self, q, jetzt) -> list[Abfahrt]:
@@ -367,6 +369,13 @@ class Kern:
         raise QuelleFehler(f"unbekannte Quelle {q}")
 
     async def _hole_quelle(self, q, jetzt) -> Optional[list[Abfahrt]]:
+        """Höchstens eine Anfrage je Quelle und Minute (Zusage an die DB, A4.1 M2), egal welcher Weg fragt: Innerhalb
+        der Minute kommt der Cache, nach einem Fehlschlag None (alte Daten nie als frisch ausgeben)."""
+        v = self._letzter.get(q)
+        if v is not None and _u(jetzt) - _u(v) < timedelta(seconds=INTERVALL_S["abfahrten"]):
+            c = self.ab_cache.get(q)
+            return c[0] if c and c[1] == v else None
+        self._letzter[q] = jetzt
         try:
             items = await self._abfahrten_von(q, jetzt)
         except Exception as x:
@@ -428,6 +437,11 @@ class Kern:
             self._ok("todos", jetzt)
 
     # --- Route -----------------------------------------------------------------------
+    def _erreichbar(self, v: Verbindung, jetzt) -> bool:
+        """Losgehzeit noch nicht vorbei (auf die Minute). Sonst ist die Verbindung kein Plan A mehr (I4), und eine
+        offene Route mit diesem Plan A ist vorbei: kein Abruf mehr, Anzeige „Fahrt vorbei“ (I5 b)."""
+        return bool(_fahrten(v)) and _u(losgehzeit(v, self.einstellungen["fussweg_min"])) >= _u(_min(jetzt))
+
     async def _plane(self, von, nach, zeit, ankunft, jetzt) -> list[Verbindung]:
         return await self.q.transitous.plane(self._sitz(), von, nach, zeit, ankunft, self.kontingente["transitous"],
                                              self.einstellungen["repo_url"], jetzt)
@@ -438,7 +452,7 @@ class Kern:
             h = self._heim()
             wunsch = zeit or jetzt
             vs = await self._plane(*((h, ziel) if heim else (ziel, h)), wunsch, ankunft, jetzt)
-            a, b = self.q.transitous.plan_a_b(vs, wunsch, ankunft)
+            a, b = self.q.transitous.plan_a_b([v for v in vs if self._erreichbar(v, jetzt)], wunsch, ankunft)
             self._ok("verbindungen", jetzt)
             return a, b
         except KontingentErschoepft:
@@ -466,11 +480,10 @@ class Kern:
             rt.plan_a, rt.plan_b, rt.erfolg = a, b, jetzt
 
     def _starte(self, jetzt, art) -> bool:
+        """Aus der offenen Route wird eine überwachte Fahrt; die Route-Ansicht endet (Design §6, D-62, A4.4-R1)."""
         rt = self.route
-        if rt is None or not _fahrten(rt.plan_a):
+        if rt is None or not self._erreichbar(rt.plan_a, jetzt):  # nach „Fahrt vorbei“ nichts mehr starten (I4)
             return False
-        if rt.gestartet and any(f.id == rt.gestartet for f in self.fahrten):
-            return True
         erste = _fahrten(rt.plan_a)[0]
         fid = f"{art}:{_u(erste.ab_soll).isoformat()}:{rt.ziel.name}:{'hin' if rt.heim else 'heim'}"
         if all(f.id != fid for f in self.fahrten):
@@ -478,7 +491,7 @@ class Kern:
             self.fahrten.append(UeberwachteFahrt(fid, art, rt.plan_a, rt.ziel if rt.heim else h,
                                                  rt.zeit or jetzt, rt.ankunft))
             self.starts[fid] = _ort_dict(h if rt.heim else rt.ziel)
-        rt.gestartet = fid
+        self.route, self.zuletzt_gestartet = None, rt
         self._speichere()
         return True
 
@@ -489,8 +502,9 @@ class Kern:
             return False
 
     def beende_route(self, jetzt) -> bool:
+        """Schließt die offene Route und beendet jede Warnung, auch die fester Fahrten und Sprachbefehle (Design §6)."""
         hatte = self.route is not None
-        weg = [f.id for f in self.fahrten if f.art in ("route", "favorit")]
+        weg = [f.id for f in self.fahrten if f.art in ("route", "favorit") or f.gemeldet & GEWARNT]
         for fid in weg:
             self._entferne(fid)
         self.route = None
@@ -640,7 +654,8 @@ class Kern:
             self.warntexte.pop(f.id, None)
         else:
             self.warntexte[f.id] = ev.text
-        kan = kanaele(ev, self.einstellungen, self.kontingente, jetzt, gemeldet=self.gemeldet)
+        kan = kanaele(ev, self.einstellungen, self.kontingente, jetzt, gemeldet=self.gemeldet,
+                      unterwegs="UNTERWEGS" in f.gemeldet)
         self._speichere()
         titel = {"WARNUNG_START": "Zeit zum Losgehen", "PLAN_B": "Plan B", "KEINE_VERBINDUNG": "Keine Verbindung",
                  "VERSPAETUNG": "Änderung"}.get(ev.art, "Wandanzeige")
@@ -710,6 +725,7 @@ class Kern:
             tag = f.zeit.astimezone(BERLIN).date().isoformat()
             if tag <= self.pausen.get("urlaub_bis", "") or tag == self.pausen.get("keine_fahrt_am"):
                 self._entferne(f.id)
+        self._feste_neu()  # z. B. nach „Pause beenden“ (pausiere(None, None)) gelten die festen Fahrten sofort wieder
         self._speichere()
 
     def geweckt(self, jetzt):
@@ -741,7 +757,11 @@ class Kern:
         return neu
 
     async def speichere_einstellungen(self, teil: dict) -> dict:
-        return copy.deepcopy(self._speichere_einst(teil))
+        neu = self._speichere_einst(teil)
+        if teil.keys() & {"feste_fahrten", "feiertage_bayern", "mariae_himmelfahrt"}:
+            self._feste_neu()
+            self._speichere()
+        return copy.deepcopy(neu)
 
     async def setze_geheimnis(self, name, wert):
         """Lädt frisch, ändert nur einen Schlüssel, speichert: kein `await` dazwischen (sonst ginge ein
@@ -763,6 +783,13 @@ class Kern:
             h.append(HINWEIS_TRANSITOUS)
         return h
 
+    def _frist_min(self, f) -> float:
+        """Eine überwachte Fahrt ist veraltet, wenn die nächste geplante Abfrage nach dem letzten Erfolg um mehr als
+        2 Min. überschritten ist (I5 a): das Raster fragt früh nur alle 10 Min., das ist keine Störung."""
+        erfolg = self._fahrt_erfolg.get(f.id)
+        p = naechste_abfrage(f, erfolg, self.einstellungen["warnvorlauf_min"]) if erfolg else None
+        return 2 if p is None else (_u(p) - _u(erfolg)).total_seconds() / 60 + 2
+
     def _frische(self, a, jetzt) -> dict:
         e = self.einstellungen
         if a is Ansicht.UHR_WIRD_GESTELLT:
@@ -770,14 +797,13 @@ class Kern:
         g = e["datenfrische_min"]
         if a is Ansicht.ABFAHRTEN:
             paare = [(self._erfolg.get(q), g) for q in set(e["abfahrten_quellen"].values())]
-        elif a is Ansicht.ROUTE:  # jüngster Erfolg aus Route-Abruf und Fahrt-Abfrage; das Raster ist früh bis 10 Min. lang
+        elif a is Ansicht.ROUTE:
             rt = self.route
-            if rt.gestartet:
-                paare = [(max((z for z in (rt.erfolg, self._fahrt_erfolg.get(rt.gestartet)) if z), key=_u), 12)]
-            else:
-                paare = [(rt.erfolg, max(g, WARNUNG_GRENZE_MIN))]
+            if not self._erreichbar(rt.plan_a, jetzt):  # keine Störung, aber alte Statustexte: grau bleibt (Anti-Ziel 1)
+                return {"stand": _hm(rt.erfolg), "veraltet": True, "text": "Fahrt vorbei"}
+            paare = [(rt.erfolg, max(g, WARNUNG_GRENZE_MIN))]
         elif a is Ansicht.WARNUNG:
-            paare = [(self._fahrt_erfolg.get(f.id), max(g, WARNUNG_GRENZE_MIN)) for f in self._aktive()]
+            paare = [(self._fahrt_erfolg.get(f.id), self._frist_min(f)) for f in self._aktive(jetzt)]
         elif a is Ansicht.DASHBOARD:
             an = {w["art"] for w in e["widgets"] if w["an"]}
             paare = ([(self._erfolg.get("kalender"), KALENDER_GRENZE_MIN)] if "kalender" in an and self._kalender_urls() else []) \
@@ -827,7 +853,7 @@ class Kern:
         return aus
 
     def _warnung(self, jetzt) -> dict:
-        fs = sorted(self._aktive(), key=lambda f: _u(losgehzeit(f.verbindung, self.einstellungen["fussweg_min"])))
+        fs = sorted(self._aktive(jetzt), key=lambda f: _u(losgehzeit(f.verbindung, self.einstellungen["fussweg_min"])))
         f, fuss = fs[0], self.einstellungen["fussweg_min"]
         los = losgehzeit(f.verbindung, fuss)
 
@@ -836,7 +862,7 @@ class Kern:
         danach = [f"danach: {_fahrten(x.verbindung)[0].linie or 'Fahrt'} um {_hm(_fahrten(x.verbindung)[0].ab_ist or _fahrten(x.verbindung)[0].ab_soll)}, "
                   f"los in {in_min(losgehzeit(x.verbindung, fuss))} Min."
                   for x in sorted((x for x in self.fahrten if x is not f and "ENDE" not in x.gemeldet
-                                   and x.verbindung is not None and _fahrten(x.verbindung)),
+                                   and self._bevor(x, jetzt)),
                                   key=lambda x: _u(losgehzeit(x.verbindung, fuss)))[:3]]
         return {"los_in_min": in_min(los), "losgehen": _hm(los), "plan": self._plan(f.verbindung),
                 "plan_b_aktiv": any(k.startswith("PLAN_B:") for k in f.gemeldet) and "KEINE_VERBINDUNG" not in f.gemeldet,
@@ -844,11 +870,9 @@ class Kern:
 
     def _route_block(self) -> dict:
         rt = self.route
-        live = next((f.verbindung for f in self.fahrten  # erst wenn das Raster geantwortet hat, sonst die aufgefrischte Route
-                     if f.id == rt.gestartet and f.verbindung and rt.gestartet in self._fahrt_erfolg), None)
         return {"ziel": rt.ziel.name if rt.heim else (self.einstellungen["heimat"] or {}).get("name") or "Zuhause",
                 "ankunft_bis": _hm(rt.zeit) if rt.ankunft and rt.zeit else None,
-                "plan_a": self._plan(live or rt.plan_a), "plan_b": self._plan(rt.plan_b) if rt.plan_b else None,
+                "plan_a": self._plan(rt.plan_a), "plan_b": self._plan(rt.plan_b) if rt.plan_b else None,
                 "quelle": QUELLE_TEXT}
 
     def _abfahrten_block(self, jetzt) -> dict:
