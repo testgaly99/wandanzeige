@@ -94,9 +94,32 @@ def alle_prozesse() -> dict:
     return aus
 
 
-def prozessbaum(wurzel: int, prozesse=None) -> dict:
-    """{pid: exe} der Wurzel und aller Nachkommen. Gibt es die Wurzel nicht (mehr), ist der Baum leer."""
+def prozess_start(pid: int):
+    """Startzeit (FILETIME als Zahl) oder None, wenn sie sich nicht lesen lässt (Zugriff verweigert, Prozess schon weg)."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        t = [wintypes.FILETIME() for _ in range(4)]
+        if not k.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
+            return None
+        return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+    finally:
+        k.CloseHandle(h)
+
+
+def prozessbaum(wurzel: int, prozesse=None, start=None, unlesbar=None) -> dict:
+    """{pid: exe} der Wurzel und aller Nachkommen. Gibt es die Wurzel nicht (mehr), ist der Baum leer.
+    Ein Prozess zählt nur als Kind, wenn er nicht älter ist als sein Elternprozess: Windows vergibt PIDs wieder, und die
+    Eltern-PID eines längst toten Elternprozesses würde sonst fremde Prozesse in den Baum ziehen (und beenden).
+    Ist eine Startzeit nicht lesbar, zählt der Prozess nicht als Kind; er steht dann in `unlesbar` [(pid, exe)]."""
     prozesse = alle_prozesse() if prozesse is None else prozesse
+    start = prozess_start if start is None else start
     if wurzel not in prozesse:
         return {}
     baum, neu = {wurzel: prozesse[wurzel][1]}, [wurzel]
@@ -104,6 +127,13 @@ def prozessbaum(wurzel: int, prozesse=None) -> dict:
         eltern = neu.pop()
         for pid, (ppid, exe) in prozesse.items():
             if ppid == eltern and pid not in baum:
+                s_kind, s_eltern = start(pid), start(eltern)
+                if s_kind is None or s_eltern is None:
+                    if unlesbar is not None:
+                        unlesbar.append((pid, exe))
+                    continue
+                if s_kind < s_eltern:
+                    continue
                 baum[pid] = exe
                 neu.append(pid)
     return baum
@@ -235,7 +265,7 @@ class Waechter:
 
     def __init__(self, wurzel: int, bei_alarm=None, takt_s: float = 1.0):
         self.wurzel, self._alarm, self._takt = wurzel, bei_alarm, takt_s
-        self.pruefungen, self.gegenstellen, self.fremd, self.baum = 0, set(), [], {}
+        self.pruefungen, self.gegenstellen, self.fremd, self.baum, self.unlesbar = 0, set(), [], {}, set()
         self.fehler, self.fehler_folge, self.blind, self._blind_text = None, 0, False, None
         self._stop = threading.Event()
         self._faden = threading.Thread(target=self._lauf, daemon=True)
@@ -267,7 +297,9 @@ class Waechter:
         return self._blind_text if self.blind else None
 
     def pruefe(self):
-        baum = prozessbaum(self.wurzel)
+        unlesbar = []
+        baum = prozessbaum(self.wurzel, unlesbar=unlesbar)
+        self.unlesbar.update(unlesbar)  # sichtbar machen: diese Prozesse wurden nicht überwacht (und nie beendet)
         self.baum.update(baum)
         for pid, lokal, fremd, zustand in tcp_verbindungen():
             if pid in baum:
@@ -603,6 +635,30 @@ def test_beende_baum_meldet_bei_kaputtem_toolhelp_nicht_alles_weg(tmp_path):  # 
         p.stdout.close()
 
 
+def test_prozessbaum_zaehlt_nur_echte_kinder():  # R29: PID-Wiederverwendung
+    prozesse = {1: (0, "wurzel.exe"), 2: (1, "kind.exe"), 3: (1, "aelter.exe"), 4: (1, "unlesbar.exe"), 5: (2, "enkel.exe")}
+    zeiten = {1: 100, 2: 200, 3: 50, 4: None, 5: 300}  # 3 ist älter als sein „Elternprozess“: nur die Nummer wurde wiederverwendet
+    unlesbar = []
+    baum = prozessbaum(1, prozesse, start=zeiten.get, unlesbar=unlesbar)
+    assert baum == {1: "wurzel.exe", 2: "kind.exe", 5: "enkel.exe"}, baum
+    assert unlesbar == [(4, "unlesbar.exe")], unlesbar
+
+
+def test_prozessbaum_erkennt_echten_baum_vollstaendig(tmp_path):  # R29, harmlose echte Prozesse
+    p = subprocess.Popen(["cmd", "/c", "ping -n 30 127.0.0.1 > nul"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        unlesbar, ende = [], time.monotonic() + 10
+        baum = {}
+        while "PING.EXE" not in {e.upper() for e in baum.values()} and time.monotonic() < ende:
+            unlesbar.clear()
+            baum = prozessbaum(p.pid, unlesbar=unlesbar)
+            time.sleep(0.2)
+        assert "PING.EXE" in {e.upper() for e in baum.values()} and p.pid in baum, (baum, unlesbar)
+        assert unlesbar == [], unlesbar
+    finally:
+        beende_baum(p.pid)
+
+
 def test_zwei_blockiert_im_selben_abbau_geben_exit_7(tmp_path):  # NP2-M2
     """Echter pytest-Lauf in einem Unterprozess: Wächter mit Treffer, dann Abbau der Fixture `netz_waechter_meldet_nichts`
     und `_schlussbericht` im selben Teardown. Erwartet: Exit 7, genau eine BLOCKED-Meldung, keine ExceptionGroup."""
@@ -869,7 +925,7 @@ class Wrangler:
         self.proc = None
         Wrangler.laeuft = False
         self.letzter = {"nr": self.nr, "pruefungen": w.pruefungen if w else 0, "gegenstellen": sorted(w.gegenstellen) if w else [],
-                        "fremd": w.fremd if w else [], "baum": sorted(set(w.baum.values())) if w else [], "uebrig": uebrig,
+                        "fremd": w.fremd if w else [], "baum": sorted(set(w.baum.values())) if w else [], "unlesbar": sorted(w.unlesbar) if w else [], "uebrig": uebrig,
                         "port_frei": port_frei(self.port), "inspector_frei": port_frei(self.inspector),
                         "cf_json": [str(p) for p in loesche_cf_json_und_melde(extra=[self.ordner])]}
         MESSUNG["waechter"].append(self.letzter)
