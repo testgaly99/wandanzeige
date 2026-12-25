@@ -19,13 +19,34 @@ def test_standard_ohne_private_werte():
     assert s["repo_url"] == "" and s["worker_url"] == "" and s["mariae_himmelfahrt"] is False
     assert s["fussweg_min"] == 5 and s["warnvorlauf_min"] == 20 and s["port"] == 8080
     assert s["schlaf_ab"] == "01:00" and s["spaetestens_wach"] == "10:00"
-    assert s["bildschirm_methode"] == "wlr-randr"
+    assert s["bildschirm_methode"] == "pixoo"
     assert [w["art"] for w in s["widgets"]] == ["uhr", "kalender", "todos"]
     assert len(s["kalender"]) == 2 and s["datenfrische_min"] == 3
     assert e.pruefe(copy.deepcopy(s)) == s
     # keine Geheimnisse in den Einstellungen
     assert not set(e.GEHEIMNISSE) & set(s)
     assert s["voice_monkey_geraete"] == {"lampen": "", "ansage": ""}
+
+
+def test_standard_pixoo():
+    s = copy.deepcopy(e.STANDARD)
+    assert s["bildschirm_methode"] == "pixoo"
+    assert s["pixoo"] == {"ip": "", "port": 80, "pfad": "/post", "helligkeit_tag": 90,
+                          "helligkeit_nacht": 10, "summer": True, "kuerzel": {}}
+    assert "pixoo_token" in e.GEHEIMNISSE and len(e.GEHEIMNISSE) == 11
+
+
+@pytest.mark.parametrize("teil", [{"ip": "999.1.1.1"}, {"port": 0}, {"port": 70000}, {"pfad": "post"},
+                                  {"helligkeit_tag": 101}, {"helligkeit_nacht": -1}, {"summer": "ja"},
+                                  {"kuerzel": {"Beispielstadt": "BEISP"}}, {"kuerzel": {"x": "a-b"}}])
+def test_pixoo_pruefregeln_lehnen_ab(teil):
+    with pytest.raises(ValueError, match=r"^pixoo\."):
+        e.pruefe({"pixoo": {**e.STANDARD["pixoo"], **teil}})
+
+
+def test_pixoo_pruefregel_nimmt_an():
+    e.pruefe({"pixoo": {**e.STANDARD["pixoo"], "ip": "192.168.1.50", "kuerzel": {"Beispielstadt": "bsp"}}})
+    e.pruefe({"bildschirm_methode": "pixoo"})
 
 
 def test_pruefe_lehnt_unbekannte_schluessel_ab():
@@ -92,7 +113,7 @@ def test_speichern_hinterlaesst_keine_tmp(tmp_path):
 
 
 def test_geheimnisse_und_zustand(tmp_path):
-    assert "ics_1" in e.GEHEIMNISSE and len(e.GEHEIMNISSE) == 10
+    assert "ics_1" in e.GEHEIMNISSE and len(e.GEHEIMNISSE) == 11
     g = tmp_path / "geheimnisse.json"
     assert e.lade_geheimnisse(g) == {}
     e.speichere_geheimnisse(g, {"todoist_token": "abc"})

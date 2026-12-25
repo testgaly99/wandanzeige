@@ -85,6 +85,15 @@
     ],
     "datenfrische_min": 3,
     "bildschirm_methode": "wlr-randr",
+    "pixoo": {
+      "ip": "",
+      "port": 80,
+      "pfad": "/post",
+      "helligkeit_tag": 90,
+      "helligkeit_nacht": 10,
+      "summer": true,
+      "kuerzel": {}
+    },
     "voice_monkey_geraete": {
       "lampen": "",
       "ansage": ""
@@ -101,6 +110,7 @@
     "voice_monkey_token": "leer",
     "db_client_id": "leer",
     "db_api_key": "leer",
-    "pi_schluessel": "gesetzt"
+    "pi_schluessel": "gesetzt",
+    "pixoo_token": "leer"
   }
 }

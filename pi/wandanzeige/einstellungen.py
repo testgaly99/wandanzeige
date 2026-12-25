@@ -1,6 +1,7 @@
 """Einstellungen, Geheimnisse und Zustand (Vertrag V2). Standardwerte sind neutral."""
 import copy
 import errno
+import ipaddress
 import json
 import logging
 import os
@@ -32,7 +33,9 @@ STANDARD = {
                 {"art": "kalender", "an": True, "groesse": "mittel"},
                 {"art": "todos", "an": True, "groesse": "mittel"}],
     "datenfrische_min": 3,
-    "bildschirm_methode": "wlr-randr",
+    "bildschirm_methode": "pixoo",
+    "pixoo": {"ip": "", "port": 80, "pfad": "/post", "helligkeit_tag": 90, "helligkeit_nacht": 10,
+              "summer": True, "kuerzel": {}},
     "voice_monkey_geraete": {"lampen": "", "ansage": ""},
     "worker_url": "",
     "repo_url": "",
@@ -40,10 +43,12 @@ STANDARD = {
 }
 
 GEHEIMNISSE = ("ics_1", "ics_2", "todoist_token", "ntfy_thema", "voice_monkey_token",
-               "db_client_id", "db_api_key", "pi_schluessel", "passwort_hash", "passwort_salz")
+               "db_client_id", "db_api_key", "pi_schluessel", "passwort_hash", "passwort_salz",
+               "pixoo_token")
 
 _ZEIT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 _FARBE = re.compile(r"#[0-9a-fA-F]{6}")
+_KUERZEL = re.compile(r"[A-Z0-9]{1,3}")
 
 
 def _fehler(pfad, text):
@@ -127,6 +132,39 @@ def _favoriten(pfad, w):
         _ort(f"{pfad}.{k}", o)
 
 
+def _ip(pfad, w):
+    _text(pfad, w)
+    if w:
+        try:
+            ipaddress.ip_address(w)
+        except ValueError:
+            _fehler(pfad, "IP-Adresse oder leer erwartet")
+
+
+def _prozent(pfad, w):
+    _zahl(pfad, w)
+    if w > 100:
+        _fehler(pfad, "0–100 erwartet")
+
+
+def _kuerzel(pfad, w):
+    """Ort -> Kürzel für die 16 Zeichen des Pixoo; Kürzel wird groß geschrieben, 1–3 Zeichen A–Z/0–9."""
+    if not isinstance(w, dict):
+        _fehler(pfad, "Ort -> Kürzel erwartet")
+    for k, v in w.items():
+        if not isinstance(v, str) or not _KUERZEL.fullmatch(v.upper()):
+            _fehler(f"{pfad}.{k}", "1–3 Zeichen aus A–Z und 0–9 erwartet")
+
+
+def _pixoo(pfad, w):
+    _dict_mit(pfad, w, {
+        "ip": _ip,
+        "port": lambda p, x: (_zahl(p, x, 1), x <= 65535 or _fehler(p, "Port bis 65535")),
+        "pfad": lambda p, x: (_text(p, x), x.startswith("/") or _fehler(p, "Pfad beginnt mit /")),
+        "helligkeit_tag": _prozent, "helligkeit_nacht": _prozent,
+        "summer": _bool, "kuerzel": _kuerzel})
+
+
 _PRUEFER = {
     "heimat": lambda p, w: w is None or _ort(p, w),
     "linien": lambda p, w: _liste(p, w, _text),
@@ -145,7 +183,8 @@ _PRUEFER = {
     "todoist_projekt": _text,
     "widgets": lambda p, w: _liste(p, w, _widget),
     "datenfrische_min": _zahl,
-    "bildschirm_methode": _auswahl("wlr-randr", "bl_power", "schwarz"),
+    "bildschirm_methode": _auswahl("pixoo", "wlr-randr", "bl_power", "schwarz"),
+    "pixoo": _pixoo,
     "voice_monkey_geraete": lambda p, w: _dict_mit(p, w, {"lampen": _text, "ansage": _text}),
     "worker_url": _text,
     "repo_url": _text,

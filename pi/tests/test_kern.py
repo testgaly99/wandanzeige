@@ -702,10 +702,10 @@ def test_neustart_nach_01_00_mit_alter_route_schliesst_sie(tmp_path):
 def test_bildschirm_aus_nachts_und_an_nach_bildschirm_an(tmp_path):
     a = Aufbau(tmp_path)
     r(a.kern.takt(hm(2, 0)))
-    assert a.aus.protokoll[-1] == ("bildschirm", False, "wlr-randr")
+    assert a.aus.protokoll[-1] == ("bildschirm", False, "pixoo")
     a.kern.bildschirm_an(hm(2, 1))
     r(a.kern.takt(hm(2, 1, 5)))
-    assert a.aus.protokoll[-1] == ("bildschirm", True, "wlr-randr")
+    assert a.aus.protokoll[-1] == ("bildschirm", True, "pixoo")
     assert a.kern.anzeige_daten(hm(2, 1, 5))["ansicht"] == "DASHBOARD"
 
 
