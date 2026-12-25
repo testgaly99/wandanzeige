@@ -1,0 +1,234 @@
+"""PX1: Renderer für die Pixoo-64 (rein, ohne Netz). Goldene Bilder: PIXOO_GOLDEN=1 erzeugt sie neu."""
+import copy
+import os
+import struct
+from pathlib import Path
+
+import pytest
+
+from wandanzeige import pixoo_bild as pb
+
+
+def _farben_im_band(bild, zeile):
+    """RGB-Tupel aller Pixel der Textzeile (2 px oben, 6 px je Zeile), ganze Breite."""
+    y0 = 2 + 6 * zeile
+    return {tuple(bild[i:i + 3]) for i in range(y0 * 64 * 3, (y0 + 6) * 64 * 3, 3)}
+
+
+def test_glyphen_vollstaendig_und_3x5():
+    for z, reihen in pb.GLYPHEN.items():
+        assert len(reihen) == 5 and all(len(r) == 3 and set(r) <= {"#", "."} for r in reihen), z
+    assert set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ :+?-./!°,") <= set(pb.GLYPHEN)
+    assert pb.normalisiere("a, b") == "A, B"
+
+
+def test_ziffern_sind_verschieden():
+    assert len({pb.GLYPHEN[z] for z in "0123456789"}) == 10
+
+
+def test_normalisiere_umlaute_klein_unbekannt():
+    assert pb.normalisiere("Müßiggang-Straße ✓") == "MUESSIGGANG-STRASSE ?"
+
+
+def test_kuerzel_tabelle_vor_automatik():
+    assert pb.kuerzel("Beispielstadt", {"Beispielstadt": "BSP"}) == "BSP"
+    assert pb.kuerzel("Testdorf", {}) == "TES" and pb.kuerzel("Ö", {}) == "OE "
+
+
+def test_text_am_rand_schneidet_ab_ohne_fehler():
+    b = pb.Bild()
+    b.text(60, 0, "ABCDEFGHIJ", pb.WEISS)
+    b.text(-5, 70, "X", pb.ROT)
+    assert len(b.bytes()) == 12288 and b.bytes()[:3] == b"\0\0\0"
+
+
+ANSICHTEN = ["abfahrten", "warnung", "warnung_keine_verbindung", "warnung_plan_b", "zwei_warnungen", "route",
+             "auswahl", "einstellungen_qr", "passwort_code", "uhr_wird_gestellt", "dashboard", "veraltet"]
+
+
+@pytest.mark.parametrize("name", ANSICHTEN)
+def test_goldenes_bild(name, lade_fixture):
+    bild = pb.rendere(lade_fixture(f"vertrag/anzeige_{name}.json"), {"Beispielstadt": "BSP", "Testdorf": "TES"})
+    assert len(bild) == 12288
+    gold = Path(__file__).parent / "fixtures" / "pixoo" / f"{name}.rgb"
+    if os.environ.get("PIXOO_GOLDEN"):  # einmalig vom Umsetzer, danach vom Prüfer angesehen
+        gold.parent.mkdir(exist_ok=True)
+        gold.write_bytes(bild)
+        gold.with_suffix(".png").write_bytes(pb.als_png(bild))
+    assert bild == gold.read_bytes()
+
+
+def test_schlaf_ergibt_kein_bild(lade_fixture):
+    assert pb.rendere(lade_fixture("vertrag/anzeige_schlaf.json"), {}) is None
+
+
+def test_dashboard_zeigt_termine_in_kalenderfarbe_und_todos(lade_fixture):  # D-97
+    bild = pb.rendere(lade_fixture("vertrag/anzeige_dashboard.json"), {})
+    assert (0x4A, 0x90, 0xD9) in _farben_im_band(bild, zeile=1)   # „Zahnarzt“ heute, Kalender 1
+    assert (0xD9, 0x8A, 0x4A) in _farben_im_band(bild, zeile=2)   # „Müll rausstellen“ morgen, Kalender 2
+    assert pb.GELB in _farben_im_band(bild, zeile=6)               # „Paket abholen“ heute fällig
+    assert pb.WEISS in _farben_im_band(bild, zeile=7)              # „Blumen gießen“ ohne Datum
+
+
+def test_keine_prognose_zeile_grau_nie_gruen(lade_fixture):
+    bild = pb.rendere(lade_fixture("vertrag/anzeige_abfahrten.json"), {})
+    farben = _farben_im_band(bild, zeile=3)          # 3. Abfahrt der Fixture: KEINE_PROGNOSE
+    assert pb.GRAU in farben and pb.GRUEN not in farben and pb.WEISS not in farben
+    assert pb.GRUEN in _farben_im_band(bild, zeile=1)  # 1. Abfahrt: PUENKTLICH
+
+
+def test_unbekannter_status_nie_gruen(lade_fixture):  # D-06
+    d = lade_fixture("vertrag/anzeige_abfahrten.json")
+    d["abfahrten"]["zeilen"] = [{**d["abfahrten"]["zeilen"][0], "status": None}]
+    assert pb.GRUEN not in set(_farben_im_band(pb.rendere(d, {}), zeile=1))
+
+
+def test_veraltet_zeigt_hinweiszeile(lade_fixture):
+    frisch = pb.rendere(lade_fixture("vertrag/anzeige_abfahrten.json"), {})
+    alt = pb.rendere(lade_fixture("vertrag/anzeige_veraltet.json"), {})
+    assert frisch != alt and pb.GRAU in _farben_im_band(alt, zeile=9)
+    assert not _farben_im_band(frisch, zeile=9) - {pb.SCHWARZ}
+
+
+@pytest.mark.parametrize("name", [a for a in ANSICHTEN if a not in ("uhr_wird_gestellt", "einstellungen_qr")])
+def test_uhrzeit_in_jeder_ansicht(name, lade_fixture):
+    d = lade_fixture(f"vertrag/anzeige_{name}.json")
+    d2 = copy.deepcopy(d)
+    d2["uhr"]["zeit"] = "23:58"
+    assert pb.rendere(d, {}) != pb.rendere(d2, {})
+
+
+def test_robust_gegen_leere_und_lange_werte(lade_fixture):
+    d = lade_fixture("vertrag/anzeige_abfahrten.json")
+    d["abfahrten"]["zeilen"] = [{**d["abfahrten"]["zeilen"][0], "linie": None, "ziel": "x" * 80, "gleis": None}] * 12
+    d["hinweis"] = "y" * 200
+    assert len(pb.rendere(d, {})) == 12288
+
+
+def _nur_none(wert):
+    if isinstance(wert, dict):
+        return {k: (v if k in ("ansicht", "art") else _nur_none(v)) for k, v in wert.items()}
+    if isinstance(wert, list):
+        return [_nur_none(v) for v in wert]
+    return None
+
+
+@pytest.mark.parametrize("name", ANSICHTEN)
+def test_wirft_nie_bei_none_und_leer(name, lade_fixture):
+    d = lade_fixture(f"vertrag/anzeige_{name}.json")
+    assert len(pb.rendere(_nur_none(d), {})) == 12288
+    assert len(pb.rendere({"ansicht": d["ansicht"]}, {})) == 12288
+
+
+def test_unbekannte_ansicht_gibt_bild():
+    assert pb.GRAU in _farben_im_band(pb.rendere({"ansicht": "NEU"}, {}), zeile=9)
+
+
+@pytest.mark.parametrize("minuten,farbe", [(15, pb.WEISS), (5, pb.GELB), (0, pb.ROT)])
+def test_warnung_minutenfarbe(minuten, farbe, lade_fixture):
+    d = lade_fixture("vertrag/anzeige_warnung.json")
+    d["warnung"]["los_in_min"] = minuten
+    bild = pb.rendere(d, {})
+    assert tuple(bild[(20 * 64 + x) * 3:(20 * 64 + x) * 3 + 3] for x in range(8, 56)).count(bytes(farbe)) > 0
+
+
+def test_qr_code_hat_weissen_grund(lade_fixture):
+    bild = pb.rendere(lade_fixture("vertrag/anzeige_einstellungen_qr.json"), {})
+    assert bild[:3] == bytes(pb.WEISS)
+
+
+def test_qr_zu_lang_zeigt_text(lade_fixture):
+    d = lade_fixture("vertrag/anzeige_einstellungen_qr.json")
+    d["qr"]["url"] = "http://" + "a" * 3000
+    bild = pb.rendere(d, {})
+    assert bild[:3] == bytes(pb.SCHWARZ) and pb.WEISS in _farben_im_band(bild, zeile=0)
+
+
+def test_als_png_kopf_und_crc():
+    png = pb.als_png(bytes(12288))
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and png[12:16] == b"IHDR" and png[-8:-4] == b"IEND"
+    assert struct.unpack(">II", png[16:24]) == (64, 64)
+
+
+def test_als_base64():
+    import base64
+    assert base64.b64decode(pb.als_base64(b"abc")) == b"abc"
+
+
+def test_warnung_ausfall_klebt_nicht_an_der_uhrzeit(lade_fixture):
+    bild = pb.rendere(lade_fixture("vertrag/anzeige_warnung_keine_verbindung.json"), {})
+    spalten_rot = [x for x in range(2, 62) if bytes(pb.ROT) in
+                   [bild[(y * 64 + x) * 3:(y * 64 + x) * 3 + 3] for y in range(44, 49)]]
+    spalten_weiss = [x for x in range(2, 62) if bytes(pb.WEISS) in
+                     [bild[(y * 64 + x) * 3:(y * 64 + x) * 3 + 3] for y in range(44, 49)]]
+    assert min(spalten_rot) - max(x for x in spalten_weiss if x < min(spalten_rot)) >= 4
+
+
+def test_trennlinie_direkt_unter_den_abfahrten(lade_fixture):
+    bild = pb.rendere(lade_fixture("vertrag/anzeige_abfahrten.json"), {})
+    assert pb.GRAU in _farben_im_band(bild, zeile=5) and not _farben_im_band(bild, zeile=7) - {pb.SCHWARZ}
+
+
+@pytest.mark.parametrize("linie,status", [("999", "PUENKTLICH"), ("999", "AUSFALL"), ("RE10", "AUSFALL")])
+def test_warnzeile_spalten_getrennt_und_im_rahmen(linie, status, lade_fixture):
+    d = lade_fixture("vertrag/anzeige_warnung_plan_b.json")
+    d["warnung"]["plan"]["abschnitte"][0].update(linie=linie, status=status)
+    bild = pb.rendere(d, {})
+    belegt = [any(bild[(y * 64 + x) * 3:(y * 64 + x) * 3 + 3] != bytes(3) for y in range(44, 49))
+              for x in range(1, 63)]
+    text = "".join("#" if b else "." for b in belegt)
+    assert text[0] == "." and text[-1] == "."  # 1 px Luft zum roten Rahmen
+    assert len([luecke for luecke in text.strip(".").split("#") if len(luecke) >= 3]) >= (2 if linie == "RE10" else 3)
+
+
+def test_ueberfaelliges_todo_ist_gelb(lade_fixture):  # R-PX-7
+    d = copy.deepcopy(lade_fixture("vertrag/anzeige_dashboard.json"))
+    next(w for w in d["widgets"] if w["art"] == "todos")["daten"]["aufgaben"][0]["faellig"] = "\u00fcberf\u00e4llig"
+    assert pb.GELB in _farben_im_band(pb.rendere(d, {}), zeile=6)
+
+
+@pytest.mark.parametrize("name", ["veraltet", "route", "warnung", "warnung_plan_b", "warnung_keine_verbindung"])
+def test_veraltet_nie_gruen_oder_gelb(name, lade_fixture):  # R-PX-13
+    d = copy.deepcopy(lade_fixture(f"vertrag/anzeige_{name}.json"))
+    d["frische"]["veraltet"] = True
+    bild = pb.rendere(d, {})
+    farben = {tuple(bild[(y * 64 + x) * 3:(y * 64 + x) * 3 + 3])  # Zeilen 1-8 ohne den Warnrahmen
+              for y in range(8, 56) for x in range(1, 63)}
+    assert not farben & {pb.GRUEN, pb.GELB, pb.BLAU}
+    assert pb.ROT not in farben or name == "warnung_keine_verbindung"  # dort bleibt „SELBST PRUEFEN“ rot
+
+
+@pytest.mark.parametrize("tag,erwartet", [("Mi 13.3.", "MI13"), ("Mi 3.3.", "MI 3")])
+def test_termin_ab_uebermorgen_zeigt_richtigen_tag(tag, erwartet, lade_fixture):
+    d = copy.deepcopy(lade_fixture("vertrag/anzeige_dashboard.json"))
+    termin = next(w for w in d["widgets"] if w["art"] == "kalender")["daten"]["termine"][0]
+    termin["tag"] = tag
+    soll = pb.Bild()
+    soll.text(1, 8, erwartet, pb.WEISS)
+    bild = pb.rendere(d, {})
+    for y in range(8, 14):
+        for x in range(1, 17):
+            i = (y * 64 + x) * 3
+            assert (bild[i:i + 3] != bytes(3)) == (soll.bytes()[i:i + 3] != bytes(3)), (x, y)
+
+
+def test_auswahl_gleicher_anfang_bleibt_unterscheidbar(lade_fixture):  # R-PX-14
+    d = copy.deepcopy(lade_fixture("vertrag/anzeige_auswahl.json"))
+    d["auswahl"]["optionen"] = ["1  Beispielstra\u00dfe, Musterhausen", "2  Beispielstra\u00dfe, Testdorf"]
+    bild = pb.rendere(d, {})
+
+    def band(zeile):
+        return bild[(2 + 6 * zeile) * 192:(8 + 6 * zeile) * 192]
+    assert band(4) != band(6) and band(4).strip(b"\0") and band(6).strip(b"\0")
+    assert not any(bild[(y * 64 + x) * 3] for y in range(26, 31) for x in range(13))  # unter dem Namen
+
+
+def test_fragezeichen_rechtsbuendig(lade_fixture):
+    bild = pb.rendere(lade_fixture("vertrag/anzeige_abfahrten.json"), {})
+    assert any(bild[(y * 64 + x) * 3] for y in range(20, 25) for x in range(61, 64))
+
+
+def test_leere_abfahrtsliste_sagt_das(lade_fixture):
+    d = copy.deepcopy(lade_fixture("vertrag/anzeige_abfahrten.json"))
+    d["abfahrten"]["zeilen"] = []
+    assert pb.GRAU in _farben_im_band(pb.rendere(d, {}), zeile=2)
