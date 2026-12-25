@@ -88,6 +88,56 @@ def test_veraltet_zeigt_hinweiszeile(lade_fixture):
     alt = pb.rendere(lade_fixture("vertrag/anzeige_veraltet.json"), {})
     assert frisch != alt and pb.GRAU in _farben_im_band(alt, zeile=9)
     assert not _farben_im_band(frisch, zeile=9) - {pb.SCHWARZ}
+    zeilen = len(lade_fixture("vertrag/anzeige_veraltet.json")["abfahrten"]["zeilen"])
+    for n in range(1, zeilen + 1):  # R-PX-13: Datenzeilen nur grau
+        assert _farben_im_band(alt, zeile=n) <= {pb.SCHWARZ, pb.GRAU}, n
+
+
+def _z9_zeigt(bild, text, x=1):
+    """Zeile Z9 (ohne Warnrahmen) zeigt genau `text` in Grau."""
+    soll = pb.Bild()
+    soll.text(x, 56, text, pb.GRAU)
+    return all(bild[(y * 64 + sp) * 3:(y * 64 + sp) * 3 + 3] == soll.bytes()[(y * 64 + sp) * 3:(y * 64 + sp) * 3 + 3]
+               for y in range(56, 61) for sp in range(1, 63))
+
+
+@pytest.mark.parametrize("ansicht,frische,hinweis,erwartet", [
+    ("abfahrten", "Fahrt vorbei", None, "FAHRT VORBEI"),
+    ("abfahrten", "Keine Verbindung seit 7:05, Daten veraltet", None, "KEINE VERBINDUNG"),
+    ("abfahrten", None, None, "DATEN VERALTET"),
+    ("abfahrten", None, "Kurz", "DATEN VERALTET"),                      # Datenfrische vor Hinweis
+    ("warnung", "Keine Verbindung seit 7:05, Daten veraltet", None, "DATEN VERALTET"),  # nur 15 Zeichen Platz
+])
+def test_z9_veraltet(ansicht, frische, hinweis, erwartet, lade_fixture):
+    d = lade_fixture(f"vertrag/anzeige_{ansicht}.json")
+    d["frische"] = {"veraltet": True, "text": frische}
+    d["hinweis"] = hinweis
+    assert _z9_zeigt(pb.rendere(d, {}), erwartet, x=2 if ansicht == "warnung" else 1)
+
+
+@pytest.mark.parametrize("hinweis,erwartet", [
+    ("Sechzehn Zeichen", "SECHZEHN ZEICHEN"),
+    ("Kalender „Familie“ nicht lesbar.", "HINWEIS IM WEB"),
+    ("Überfällige Müll", "HINWEIS IM WEB"),  # erst ausgeschrieben zu lang
+])
+def test_z9_hinweis(hinweis, erwartet, lade_fixture):
+    d = lade_fixture("vertrag/anzeige_abfahrten.json")
+    d["hinweis"] = hinweis
+    assert _z9_zeigt(pb.rendere(d, {}), erwartet)
+
+
+def test_z9_uhr_wird_gestellt_nie_veraltet(lade_fixture):  # R-PX-2
+    bild = pb.rendere(lade_fixture("vertrag/anzeige_uhr_wird_gestellt.json"), {})
+    assert not _farben_im_band(bild, zeile=9) - {pb.SCHWARZ}
+
+
+def test_leer_und_veraltet_behauptet_keine_betriebsruhe(lade_fixture):
+    d = lade_fixture("vertrag/anzeige_veraltet.json")
+    d["abfahrten"]["zeilen"] = []
+    bild = pb.rendere(d, {})
+    soll = pb.Bild()
+    soll.text(1, 14, "KEINE DATEN", pb.GRAU)
+    assert bild[14 * 192:19 * 192] == soll.bytes()[14 * 192:19 * 192]
 
 
 @pytest.mark.parametrize("name", [a for a in ANSICHTEN if a not in ("uhr_wird_gestellt", "einstellungen_qr")])

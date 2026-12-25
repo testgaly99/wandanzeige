@@ -200,7 +200,7 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
         except ValueError:  # z. B. Port ist keine Zahl
             h = ""
         if not (h.endswith(".local") or ist_heimnetz(h)):
-            raise _nein(web.HTTPForbidden, "Ersteinrichtung bitte über die Adresse aus dem QR-Code.")
+            raise _nein(web.HTTPForbidden, "Ersteinrichtung bitte über die Heimnetz-Adresse des Pi (wandanzeige.local oder die IP aus hostname -I).")
         pw = (await _json(request)).get("passwort")
         if geheim().get("passwort_hash"):
             raise _nein(web.HTTPForbidden, "Das Passwort ist schon gesetzt.")

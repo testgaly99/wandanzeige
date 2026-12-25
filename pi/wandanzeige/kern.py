@@ -709,11 +709,12 @@ class Kern:
         if bild is None:  # Schlaf: das Gerät ist aus
             return
         if not await self.pixoo.zeige(self._sitz(), adresse, token, bild, jetzt):
-            self._ausfall_seit.setdefault("pixoo", jetzt)  # den Grund loggt `Pixoo` selbst
+            if self.uhr_gestellt:  # mit falscher Uhr sähe der Ausfall später stundenlang aus
+                self._ausfall_seit.setdefault("pixoo", jetzt)  # den Grund loggt `Pixoo` selbst
             return
         self._ok("pixoo", jetzt)
         nacht = ans.ist_schlafenszeit(jetzt, e, None)
-        # nach `zeige` (R-PX-11): bei Herzschlag und Fehlschlag vergisst `Pixoo` die gemerkte Helligkeit
+        # nach `zeige` (R-PX-11): dort vergisst `Pixoo` alle 5 Min. und bei Fehlschlag die gemerkte Helligkeit
         await self.pixoo.helligkeit(self._sitz(), adresse, token,
                                     e["pixoo"]["helligkeit_nacht" if nacht else "helligkeit_tag"])
 
@@ -822,10 +823,15 @@ class Kern:
         return neu
 
     async def speichere_einstellungen(self, teil: dict) -> dict:
+        methode, (adresse, token) = self.einstellungen["bildschirm_methode"], self._pixoo_ziel()
         neu = self._speichere_einst(teil)
         if teil.keys() & {"feste_fahrten", "feiertage_bayern", "mariae_himmelfahrt"}:
             self._feste_neu()
             self._speichere()
+        if (methode, adresse) != (neu["bildschirm_methode"], adresse_aus(neu)):  # R-PX-18
+            if methode == "pixoo" and adresse:  # sonst leuchtet die alte Tafel mit dem letzten Bild weiter
+                await self.pixoo.schalte(self._sitz(), adresse, token, False)
+            self._bildschirm = self._bildschirm_versuch = None  # der nächste Takt schaltet das neue Ziel
         return copy.deepcopy(neu)
 
     async def setze_geheimnis(self, name, wert):

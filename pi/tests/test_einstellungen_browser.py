@@ -90,7 +90,7 @@ class Probeseite:
 
     async def _setzen(self, request):
         if self.setzen_verboten:
-            return _antwort(403, {"fehler": "Ersteinrichtung bitte über die Adresse aus dem QR-Code."})
+            return _antwort(403, {"fehler": "Ersteinrichtung bitte über die Heimnetz-Adresse des Pi (wandanzeige.local oder die IP aus hostname -I)."})
         pw = (await request.json()).get("passwort")
         if not isinstance(pw, str) or not 8 <= len(pw) <= 200:
             return _antwort(400, {"fehler": "Das Passwort braucht 8 bis 200 Zeichen."})
@@ -237,7 +237,7 @@ def test_anmelden_falsch_und_richtig(abgemeldet, testseite):
     page.get_by_label("Passwort", exact=True).fill(PASSWORT)
     page.get_by_role("button", name="Anmelden").click()
     page.wait_for_selector("nav.menue")
-    assert page.locator("nav.menue a").count() == len(SEITEN)
+    assert page.locator("nav.menue a").count() == len(SEITEN) + 1  # dazu „Anzeige öffnen“
 
 
 def test_ersteinrichtung_zeigt_servertext(abgemeldet, testseite):
@@ -247,7 +247,7 @@ def test_ersteinrichtung_zeigt_servertext(abgemeldet, testseite):
     testseite.setzen_verboten = True
     page.get_by_label("Neues Passwort", exact=True).fill(PASSWORT)
     page.get_by_role("button", name="Passwort festlegen").click()
-    page.wait_for_selector("#login-fehler:has-text('QR-Code')")
+    page.wait_for_selector("#login-fehler:has-text('hostname -I')")
     testseite.setzen_verboten = False
     page.get_by_label("Neues Passwort", exact=True).fill("kurz")
     page.get_by_role("button", name="Passwort festlegen").click()
@@ -703,6 +703,20 @@ def test_hilfe_erklaert_beschaedigte_datei(seite, testseite):
     assert "Alexa-Verbindung" in t and "Verbindungen" in t
     for verboten in ["Sicherung", "Einmal-Code", "geheimnisse.json", "Karte"]:
         assert verboten not in t, verboten
+    assert "Finde zuerst die IP-Adresse" in t and "hostname -I" in t and "unter dem QR-Code" not in t
+
+
+def test_menue_link_zur_anzeige(seite, testseite):
+    oeffne(seite, testseite)
+    assert seite.get_by_role("link", name="Anzeige öffnen").get_attribute("href").endswith("/anzeige")
+
+
+def test_pixoo_und_linien_hilfetexte(seite, testseite):
+    oeffne(seite, testseite, "pixoo")
+    t = seite.locator('section[data-seite="pixoo"]').inner_text()
+    for text in ["höchstens 90 empfohlen; bei 100 sind Abstürze gemeldet", "Nur falls das Gerät einen Token verlangt",
+                 "Groß-/Kleinschreibung zählt"]:
+        assert text in t, text
 
 
 def test_hilfe_ist_auch_bei_beschaedigter_datei_erreichbar(seite, testseite):

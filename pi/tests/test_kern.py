@@ -17,7 +17,7 @@ from wandanzeige.einstellungen import STANDARD
 from wandanzeige.einstellungen_api import routen
 from wandanzeige.kern import Kern, brauche_abruf, echte_quellen, veraltet
 from wandanzeige.modelle import BERLIN, UTC, Ansicht, Ort
-from wandanzeige.pixoo import PixooAttrappe
+from wandanzeige.pixoo import Pixoo, PixooAttrappe
 from wandanzeige.quellen import QuelleFehler
 from wandanzeige.quellen.transitous import parse_plan
 from wandanzeige.warnungen import HINWEIS_VOICE_MONKEY
@@ -1425,7 +1425,7 @@ def test_pixoo_bekommt_bild_nur_bei_methode_pixoo(tmp_path):
     a = PixooAttrappe()
     k = kern_mit(tmp_path, PIX, pixoo=a)
     r(k.takt(hm(7, 5)))
-    assert ("bild", 12288) in a.protokoll
+    assert a.protokoll == [("an", True), ("bild", 12288), ("helligkeit", 90)]  # Reihenfolge: R-PX-11
     a2 = PixooAttrappe()
     k2 = kern_mit(unter(tmp_path, "b"), {**PIX, "bildschirm_methode": "schwarz"}, pixoo=a2)
     r(k2.takt(hm(7, 5)))
@@ -1479,6 +1479,103 @@ def test_pixoo_ausfall_meldet_nach_30_min_aufs_handy(tmp_path):
     assert any(e[0] == "handy" and "Pixoo" in e[2] for e in aus.protokoll)
 
 
+def _pixoo_meldungen(a):
+    return [h[2] for h in a.handys() if "Pixoo" in h[2]]
+
+
+def _pixoo_ok(k, t):
+    return next(q["ok"] for q in k.status(t)["quellen"] if q["name"] == "pixoo")
+
+
+def test_pixoo_fehlschlag_ohne_gestellte_uhr_ist_kein_ausfall(tmp_path):
+    a = Aufbau(tmp_path, einst=PIX, uhr_gestellt=False, pixoo=PixooAttrappe(antwortet=False))
+    taktet(a, hm(22, 10), hm(22, 11))  # nach dem Stromausfall: falsche Uhrzeit, WLAN fehlt noch
+    a.kern.uhr_gestellt = True
+    taktet(a, hm(12, 0, tag=2), hm(12, 30, tag=2), 60)
+    assert _pixoo_meldungen(a) == []
+    taktet(a, hm(12, 31, tag=2), hm(13, 0, tag=2), 60)  # jetzt ist es ein echter Ausfall
+    assert _pixoo_meldungen(a) == ["Pixoo-Anzeige ist seit 12:00 Uhr nicht erreichbar."]
+
+
+def test_pixoo_ausfall_endet_mit_dem_ausschalten(tmp_path):
+    p = PixooAttrappe(antwortet=False)
+    a = Aufbau(tmp_path, einst=PIX, pixoo=p)
+    r(a.kern.takt(hm(0, 58)))
+    assert _pixoo_ok(a.kern, hm(0, 58)) is False
+    p.antwortet = True
+    r(a.kern.takt(hm(1, 0)))  # Schlaf: gezeichnet wird bis zum Morgen nicht mehr
+    assert p.protokoll == [("an", False)] and _pixoo_ok(a.kern, hm(1, 0)) is True
+
+
+@pytest.mark.parametrize("teil", [{"bildschirm_methode": "schwarz"}, {"pixoo": {**STANDARD["pixoo"]}}],
+                         ids=["andere_methode", "ohne_adresse"])
+def test_pixoo_ausfall_endet_wenn_er_nicht_mehr_benutzt_wird(tmp_path, teil):
+    a = Aufbau(tmp_path, einst=PIX, pixoo=PixooAttrappe(antwortet=False))
+    r(a.kern.takt(hm(7, 5)))
+    assert _pixoo_ok(a.kern, hm(7, 5)) is False
+    r(a.kern.speichere_einstellungen(teil))
+    r(a.kern.takt(hm(7, 6)))
+    assert _pixoo_ok(a.kern, hm(7, 6)) is True
+    r(a.kern.speichere_einstellungen({k: PIX[k] for k in teil}))
+    r(a.kern.takt(hm(8, 0)))  # wieder eingeschaltet: der Ausfall von 07:05 zählt nicht mit
+    assert _pixoo_meldungen(a) == []
+
+
+def test_pixoo_nachts_stromlos_bekommt_morgens_die_helligkeit(tmp_path):  # R-PX-17
+    p = PixooAttrappe()
+    a = Aufbau(tmp_path, einst={**PIX, "spaetestens_wach": "10:00"}, pixoo=p)
+    taktet(a, hm(0, 50), hm(1, 59), 60)
+    assert ("helligkeit", 90) in p.protokoll
+    p.antwortet = False
+    taktet(a, hm(2, 0), hm(3, 59), 60)
+    p.antwortet = True
+    p.protokoll.clear()
+    taktet(a, hm(4, 0), hm(9, 59), 60)
+    assert set(p.protokoll) == {("an", False)}
+    p.protokoll.clear()
+    taktet(a, hm(10, 0), hm(10, 5))
+    assert p.protokoll[:3] == [("an", True), ("bild", 12288), ("helligkeit", 90)]
+
+
+def test_wechsel_von_pixoo_schaltet_die_tafel_aus(tmp_path):  # R-PX-18
+    p = PixooAttrappe()
+    a = Aufbau(tmp_path, einst=PIX, pixoo=p)
+    r(a.kern.takt(hm(7, 5)))
+    p.protokoll.clear()
+    r(a.kern.speichere_einstellungen({"fussweg_min": 9, "pixoo": PIX["pixoo"], "bildschirm_methode": "pixoo"}))
+    assert p.protokoll == []  # nichts davon hat sich geändert
+    r(a.kern.speichere_einstellungen({"bildschirm_methode": "schwarz"}))
+    taktet(a, hm(7, 6), hm(7, 20), 60)
+    assert p.protokoll == [("an", False)]
+    assert ("bildschirm", True, "schwarz") in a.aus.protokoll
+
+
+def test_wechsel_zu_pixoo_schaltet_die_tafel_ein(tmp_path):  # R-PX-18
+    p = PixooAttrappe()
+    a = Aufbau(tmp_path, einst={**PIX, "bildschirm_methode": "schwarz"}, pixoo=p)
+    r(a.kern.takt(hm(7, 5)))
+    r(a.kern.speichere_einstellungen({"bildschirm_methode": "pixoo"}))
+    assert p.protokoll == []
+    r(a.kern.takt(hm(7, 6)))
+    assert p.protokoll == [("an", True), ("bild", 12288), ("helligkeit", 90)]
+
+
+@pytest.mark.parametrize("alt_antwortet", [True, False])
+def test_neue_pixoo_adresse_alte_aus_neue_sofort_an(tmp_path, alt_antwortet):  # R-PX-18
+    a = Aufbau(tmp_path, einst=PIX, pixoo=Pixoo())
+    alt, neu = "http://192.168.1.50:80/post", "http://192.168.1.51:80/post"
+    a.sitz.antworte(alt, json={"error_code": 0}, fehler=None if alt_antwortet else OSError())
+    a.sitz.antworte(neu, json={"error_code": 0})
+    r(a.kern.takt(hm(7, 5)))
+    a.sitz.aufrufe.clear()
+    r(a.kern.speichere_einstellungen({"pixoo": {**PIX["pixoo"], "ip": "192.168.1.51"}}))
+    r(a.kern.takt(hm(7, 5, 5)))  # auch nach einem Fehlschlag an der alten Adresse ohne Wartezeit
+    an_aus = [(x["url"], x["body"]["OnOff"]) for x in a.sitz.aufrufe
+              if x["url"] in (alt, neu) and x["body"]["Command"] == "Channel/OnOffScreen"]
+    assert an_aus == [(alt, 0), (neu, 1)] and _pixoo_ok(a.kern, hm(7, 5, 5)) is True
+    assert "Draw/SendHttpGif" in [x["body"]["Command"] for x in a.sitz.aufrufe if x["url"] == neu]
+
+
 def test_pixoo_ohne_adresse_weder_aufruf_noch_ausfall(tmp_path):
     a = PixooAttrappe()
     k = kern_mit(tmp_path, {**PIX, "pixoo": {**STANDARD["pixoo"]}}, pixoo=a)
@@ -1508,4 +1605,12 @@ def test_pixoo_fehler_im_zeichnen_stoppt_den_takt_nicht(tmp_path, caplog):
     k = kern_mit(tmp_path, PIX, pixoo=Kaputt())
     r(k.takt(hm(7, 5)))
     assert "RuntimeError" in caplog.text and "geheim" not in caplog.text
-    assert (tmp_path / "zustand.json").exists()
+
+
+def test_pixoo_token_geht_ans_geraet_aber_nicht_in_zustand_json(tmp_path):
+    a = Aufbau(tmp_path, einst=PIX, geheim={"pixoo_token": "test-pixoo-token"}, pixoo=Pixoo())
+    a.sitz.antworte("http://192.168.1.50:80/post", json={"error_code": 0})
+    r(a.kern.takt(hm(7, 5)))
+    assert {x["body"].get("DeviceToken") for x in a.sitz.urls("http://192.168.1.50")} == {"test-pixoo-token"}
+    text = a.pfad.read_text(encoding="utf-8")
+    assert "fahrten" in text and "token" not in text

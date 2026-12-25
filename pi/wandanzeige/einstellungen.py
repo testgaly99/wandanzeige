@@ -136,9 +136,11 @@ def _ip(pfad, w):
     _text(pfad, w)
     if w:
         try:
-            ipaddress.ip_address(w)
+            a = ipaddress.ip_address(w)
         except ValueError:
             _fehler(pfad, "IP-Adresse oder leer erwartet")
+        if not (a.is_private or a.is_loopback or a.is_link_local):  # sonst gingen Termine und Token ins Internet
+            _fehler(pfad, "Adresse aus dem Heimnetz erwartet (z. B. 192.168.…, 10.…, 172.16–31.…)")
 
 
 def _prozent(pfad, w):

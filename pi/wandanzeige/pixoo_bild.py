@@ -164,7 +164,15 @@ def _veraltet(daten) -> bool:
 
 
 def _hinweis(b, daten, x=1, breite=16):
-    text = "DATEN VERALTET" if _veraltet(daten) else _s(daten, "hinweis")
+    """Z9: Datenfrische vor Hinweis (Anforderung 1). Ohne gestellte Uhr ist „veraltet“ keine Störung (R-PX-2)."""
+    if _veraltet(daten) and daten.get("ansicht") != "UHR_WIRD_GESTELLT":
+        text = normalisiere(_s(_d(daten, "frische"), "text"))[:16].rstrip(" ,")
+        if not text or len(text) > breite:  # neben dem Warnrahmen nur 15 Zeichen: nie mitten im Wort kappen
+            text = "DATEN VERALTET"
+    else:
+        text = normalisiere(_s(daten, "hinweis"))
+        if len(text) > breite:
+            text = "HINWEIS IM WEB"  # die volle Meldung steht im Browser unter /anzeige
     _zeile(b, 9, text, GRAU, x, breite)
 
 
@@ -200,7 +208,7 @@ def _abfahrten(b, daten, tabelle):
     if zeilen:
         b.linie_h(_y(len(zeilen) + 1) + 2, GRAU)
     else:
-        _zeile(b, 2, "KEINE ABFAHRTEN", GRAU)
+        _zeile(b, 2, "KEINE DATEN" if _veraltet(daten) else "KEINE ABFAHRTEN", GRAU)
     _zeile(b, len(zeilen) + (2 if zeilen else 3), _s(abfahrten, "filter_text"), GRAU)
     _hinweis(b, daten)
 

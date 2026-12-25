@@ -30,14 +30,19 @@ def adresse_aus(e: dict) -> str | None:
     return f"http://{ip}:{p['port']}{p['pfad']}"
 
 
+def _frisch(am: datetime | None, jetzt: datetime) -> bool:
+    # eine zurückgestellte Uhr (negatives Alter) sendet erneut
+    return am is not None and timedelta(0) <= jetzt.astimezone(UTC) - am.astimezone(UTC) < HERZSCHLAG
+
+
 class Pixoo:
     def __init__(self) -> None:
         self._letztes: bytes | None = None
         self._gesendet_am: datetime | None = None
         self._pic_id = 0
         self._seit_reset = 0
-        self._an: bool | None = None
         self._helligkeit: int | None = None
+        self._helligkeit_am: datetime | None = None  # zuletzt nach Zeit vergessen
 
     async def befehl(self, sitzung, adresse: str, token: str | None, daten: dict) -> dict | None:
         name = daten.get("Command")
@@ -55,30 +60,33 @@ class Pixoo:
             return None
         if not isinstance(inhalt, dict) or inhalt.get("error_code") != 0:
             code = inhalt.get("error_code") if isinstance(inhalt, dict) else None
-            log.warning("Pixoo %s: error_code %s", name, code if isinstance(code, int) else "unbekannt")
+            if "DeviceToken is err" in str(inhalt):  # Wortlaut des Herstellers; die Antwort selbst nie loggen
+                log.warning("Pixoo %s: Token fehlt oder falsch", name)
+            else:
+                log.warning("Pixoo %s: error_code %s", name, code if isinstance(code, int) else "unbekannt")
             return None
         return inhalt
 
     async def _ok(self, sitzung, adresse, token, daten) -> bool:
-        return await self.befehl(sitzung, adresse, token, daten) is not None
+        if await self.befehl(sitzung, adresse, token, daten) is not None:
+            return True
+        self._helligkeit = None  # vielleicht war das Gerät stromlos: Helligkeit neu senden
+        return False
 
     async def zeige(self, sitzung, adresse: str, token: str | None, bild: bytes, jetzt: datetime) -> bool:
-        # eine zurückgestellte Uhr (negatives Alter) sendet erneut
-        if bild == self._letztes:
-            if timedelta(0) <= jetzt.astimezone(UTC) - self._gesendet_am.astimezone(UTC) < HERZSCHLAG:
-                return True
-            self._helligkeit = None  # Herzschlag: war das Gerät stromlos, auch Helligkeit neu senden
+        if not _frisch(self._helligkeit_am, jetzt):  # auch wenn sich das Bild jede Minute ändert (R-PX-17)
+            self._helligkeit, self._helligkeit_am = None, jetzt
+        if bild == self._letztes and _frisch(self._gesendet_am, jetzt):
+            return True
         self._letztes = None  # bis zum Erfolg ist unklar, was das Gerät zeigt
         if self._pic_id == 0 or self._seit_reset >= RESET_NACH:
             if not await self._ok(sitzung, adresse, token, {"Command": "Draw/ResetHttpGifId"}):
-                self._helligkeit = None
                 return False
             self._pic_id = self._seit_reset = 0
         self._pic_id += 1
         if not await self._ok(sitzung, adresse, token, {
                 "Command": "Draw/SendHttpGif", "PicNum": 1, "PicWidth": 64, "PicOffset": 0,
                 "PicID": self._pic_id, "PicSpeed": 1000, "PicData": base64.b64encode(bild).decode("ascii")}):
-            self._helligkeit = None
             return False
         self._letztes, self._gesendet_am = bild, jetzt
         self._seit_reset += 1
@@ -87,9 +95,8 @@ class Pixoo:
     async def schalte(self, sitzung, adresse: str, token: str | None, an: bool) -> bool:
         if not await self._ok(sitzung, adresse, token, {"Command": "Channel/OnOffScreen", "OnOff": int(an)}):
             return False
-        self._an = an
         if an:
-            self._letztes = None  # das nächste Bild geht sicher raus
+            self._letztes = self._helligkeit = None  # Bild und Helligkeit gehen danach sicher raus
         return True
 
     async def helligkeit(self, sitzung, adresse: str, token: str | None, wert: int) -> bool:

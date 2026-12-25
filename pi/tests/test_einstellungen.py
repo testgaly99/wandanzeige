@@ -49,6 +49,18 @@ def test_pixoo_pruefregel_nimmt_an():
     e.pruefe({"bildschirm_methode": "pixoo"})
 
 
+@pytest.mark.parametrize("ip", ["129.168.1.50", "8.8.8.8", "::ffff:8.8.8.8", "100.64.0.1"])
+def test_pixoo_ip_nur_aus_dem_heimnetz(ip):  # R-PX-19: sonst gingen Termine und Token ins Internet
+    with pytest.raises(ValueError) as x:
+        e.pruefe({"pixoo": {**e.STANDARD["pixoo"], "ip": ip}})
+    assert str(x.value) == "pixoo.ip: Adresse aus dem Heimnetz erwartet (z. B. 192.168.…, 10.…, 172.16–31.…)"
+
+
+@pytest.mark.parametrize("ip", ["", "192.168.1.50", "10.0.0.5", "172.16.0.5", "127.0.0.1", "169.254.1.5", "fd00::1", "fe80::1"])
+def test_pixoo_ip_heimnetz_und_leer_erlaubt(ip):
+    e.pruefe({"pixoo": {**e.STANDARD["pixoo"], "ip": ip}})
+
+
 def test_pruefe_lehnt_unbekannte_schluessel_ab():
     d = copy.deepcopy(e.STANDARD)
     d["gibt_es_nicht"] = 1

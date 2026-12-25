@@ -49,7 +49,7 @@ Gilt für den Pi ohne eigenen Bildschirm, der die Pixoo-64-Anzeige übers Heimne
    - *Warum:* IP, Port und Pfad liegen in `einstellungen.json` und kommen mit der Sicherung zurück. Der Token liegt in `geheimnisse.json`, wird nicht gesichert und muss nach einer Wiederherstellung neu eingetragen werden.
    - *Erkennbar:* Die Pixoo zeigt die Uhrzeit.
 
-Für den alten Weg mit Display direkt am Pi: die Desktop-Fassung von Raspberry Pi OS wählen und `ANZEIGE=kiosk bash code/einrichtung/einrichten.sh` ausführen, danach in `einstellungen.json` `bildschirm_methode` auf `wlr-randr` stellen.
+Für den alten Weg mit Display direkt am Pi: die Desktop-Fassung von Raspberry Pi OS wählen und `ANZEIGE=kiosk bash code/einrichtung/einrichten.sh` ausführen, danach die Methode auf der Seite „Pixoo-Anzeige“ unter „Bildschirm-Methode“ wählen (das Auswahlfeld heißt „Welche Anzeige hängt an der Wandanzeige?“, dort „Display per wlr-randr“). Sie greift im nächsten Takt: kein Neustart, keine Datei ändern.
 
 ## Geheimnisse
 
@@ -59,10 +59,10 @@ Für den alten Weg mit Display direkt am Pi: die Desktop-Fassung von Raspberry P
 | `todoist_token` | Zugangsschlüssel zu Todoist | in Todoist unter den Einstellungen für Integrationen / Entwickler |
 | `ntfy_thema` | geheimer Themenname für Handy-Meldungen | frei erfundener langer Zufallsname; in der ntfy-App am Handy dasselbe Thema abonnieren |
 | `voice_monkey_token` | Schlüssel für Lampen und Ansage | im Voice-Monkey-Konto |
-| `pixoo_token` | Token für die lokale Schnittstelle der Pixoo-64-Anzeige; bleibt leer, solange das Gerät keinen verlangt | denselben Wert wie vor dem Ausfall in der Einstellungsseite eintragen |
+| `pixoo_token` | Token für die lokale Schnittstelle der Pixoo-64-Anzeige; bleibt leer, solange das Gerät keinen verlangt | aus der Divoom-App beim Gerät; auf der Einstellungsseite „Pixoo-Anzeige“ neu eintragen |
 | `db_client_id`, `db_api_key` | Zugang zur DB-Schnittstelle (nur falls genutzt) | im Entwicklerportal der Deutschen Bahn, soweit eine Anwendung dort angelegt ist |
 | `pi_schluessel` | Schlüssel für die Verbindung Pi ↔ Worker | neuen Zufallswert erzeugen und **zugleich** im Worker als Secret hinterlegen, sonst verbindet sich der Pi nicht |
-| `passwort_hash`, `passwort_salz` | Passwort der Einstellungsseite | nicht von Hand eintragen. Nach einer Wiederherstellung gibt es die Datei noch nicht, also Erststart: Solange kein Passwort gesetzt ist, zeigt die Anzeige von selbst den QR-Code mit der Adresse der Einstellungsseite. Den Code scannen oder die Adresse eintippen (`http://<IP-Adresse>:<Port>/einstellungen`; die IP-Adresse zeigt `hostname -I` am Pi, der Port steht in `einstellungen.json` unter `port`, Standard 8080), dort „Zum ersten Mal hier?“ wählen und ein neues Passwort festlegen. Alexa hilft hier nicht: Ohne `pi_schluessel` gibt es keine Verbindung zum Worker. Nur bei vorhandener Datei (Passwort vergessen) gibt es den Einmal-Code auf dem Bildschirm. |
+| `passwort_hash`, `passwort_salz` | Passwort der Einstellungsseite | nicht von Hand eintragen. Nach einer Wiederherstellung gibt es die Datei noch nicht, also Erststart: Die IP-Adresse des Pi nachsehen (`hostname -I` am Pi oder Geräteliste im Router), im Browser `http://<IP-Adresse>:<Port>/einstellungen` öffnen (der Port steht in `einstellungen.json` unter `port`, Standard 8080), dort „Zum ersten Mal hier?“ wählen und ein neues Passwort festlegen. Zusatzweg: Ist die Pixoo eingerichtet und braucht sie keinen Token, zeigt sie einen QR-Code zur selben Seite. Alexa hilft hier nicht: Ohne `pi_schluessel` gibt es keine Verbindung zum Worker. Nur bei vorhandener Datei (Passwort vergessen) gibt es den Einmal-Code auf dem Bildschirm. |
 
 ## Beschädigte Datei mit Passwort und Zugangsdaten
 
@@ -72,12 +72,12 @@ Meldet die Einstellungsseite, dass die Datei mit Passwort und Zugangsdaten besch
    - *Warum:* Solange die Datei da ist, sperrt das Programm die Anmeldung. Umbenennen statt Löschen: War die Datei nur unlesbar statt kaputt, gibt es keine Kopie, und so geht nichts verloren.
    - *Erkennbar:* `ls ~/.local/share/wandanzeige` zeigt `geheimnisse.json` nicht mehr, dafür `geheimnisse.json.alt`.
 2. **Wandanzeige neu starten:** `systemctl --user restart wandanzeige`
-   - *Warum:* Der Hinweis auf dem Bildschirm verschwindet erst mit dem Neustart. Danach zeigt die Anzeige den QR-Code zur Einstellungsseite, weil noch kein Passwort gesetzt ist.
-   - *Erkennbar:* `systemctl --user status wandanzeige` zeigt „active“, auf dem Bildschirm erscheint der QR-Code.
-3. **Erststart wie in der Tabelle oben** (`passwort_hash`): QR-Code scannen oder die Adresse eintippen, die unter dem QR-Code steht, „Zum ersten Mal hier? Passwort festlegen“, neues Passwort.
+   - *Warum:* Der Hinweis auf der Anzeige verschwindet erst mit dem Neustart, und erst danach lässt sich ein neues Passwort festlegen.
+   - *Erkennbar:* `systemctl --user status wandanzeige` zeigt „active“.
+3. **Erststart wie in der Tabelle oben** (`passwort_hash`): zuerst `hostname -I` am Pi (oder die Geräteliste im Router), dann im Browser `http://<IP-Adresse>:8080/einstellungen` öffnen, „Zum ersten Mal hier? Passwort festlegen“, neues Passwort. Zusatzweg: Ist die Pixoo eingerichtet und braucht sie keinen Token, kannst du stattdessen ihren QR-Code scannen.
    - *Warum:* Ohne Passwort gibt es keine Anmeldung, und der Erststart legt es neu an. Er geht nur, solange noch kein Passwort gesetzt ist, deshalb erst nach den Schritten 1 und 2.
    - *Erkennbar:* Die Anmeldung mit dem neuen Passwort klappt.
-4. **Geheimnisse aus der Tabelle neu eintragen,** zuerst `pi_schluessel` (neuer Zufallswert, derselbe Wert zugleich im Worker), dann die Zugangsdaten für Abfahrten, Warnungen, Kalender und To-dos.
+4. **Geheimnisse aus der Tabelle neu eintragen,** zuerst `pi_schluessel` (neuer Zufallswert, derselbe Wert zugleich im Worker), dann die Zugangsdaten für Abfahrten, Warnungen, Kalender und To-dos und, falls das Gerät einen verlangt, den Token der Pixoo (`pixoo_token`, Seite „Pixoo-Anzeige“).
    - *Warum:* Mit der beiseitegeräumten Datei sind alle Schlüssel weg. `pi_schluessel` zuerst, weil ohne ihn die Verbindung zum Worker und damit zu Alexa nicht startet; der Worker braucht denselben Wert.
    - *Erkennbar:* Auf der Einstellungsseite zeigen die Quellen „ok“, Alexa antwortet wieder.
 

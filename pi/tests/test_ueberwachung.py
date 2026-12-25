@@ -45,6 +45,12 @@ def test_je_quelle_getrennt():
     assert {x.quelle for x in m} == {"kalender", "todos"}
 
 
+def test_pixoo_ist_nicht_erreichbar_statt_ohne_daten():
+    m = pruefe([{**_q(31, name="pixoo"), "titel": "Pixoo-Anzeige"}, _q(31)], JETZT)
+    assert [x.text for x in m] == ["Pixoo-Anzeige ist seit 10:59 Uhr nicht erreichbar.",
+                                   "Kalender liefert seit 10:59 Uhr keine Daten."]
+
+
 def test_tageswechsel_ist_berlin_mitternacht():
     spaet = datetime(2027, 3, 1, 23, 50, tzinfo=BERLIN)
     gemeldet = set()

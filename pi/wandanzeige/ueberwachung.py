@@ -32,6 +32,7 @@ def pruefe(quellen_status: list[dict], jetzt: datetime, gemeldet: Optional[set] 
             if marke in gemeldet:
                 continue
             gemeldet.add(marke)
-        aus.append(Meldung(q["name"], f"{q.get('titel', q['name'])} liefert seit "
-                                      f"{seit.astimezone(BERLIN):%H:%M} Uhr keine Daten."))
+        titel, zeit = q.get("titel", q["name"]), f"{seit.astimezone(BERLIN):%H:%M} Uhr"
+        aus.append(Meldung(q["name"], f"{titel} ist seit {zeit} nicht erreichbar." if q["name"] == "pixoo"  # ein Gerät
+                           else f"{titel} liefert seit {zeit} keine Daten."))
     return aus

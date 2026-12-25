@@ -147,6 +147,12 @@ def test_netzfehler_wirft_nie_und_loggt_weder_adresse_noch_token(fake_sitzung, c
     assert "ClientConnectionError" in caplog.text
 
 
+def test_token_fehler_steht_einmal_im_log(fake_sitzung, caplog):
+    fake_sitzung.antworte(ADR, json={"error_code": "DeviceToken is err"})  # Wortlaut des Herstellers
+    assert _zeige(pixoo.Pixoo(), fake_sitzung) is False
+    assert [x.getMessage() for x in caplog.records] == ["Pixoo Draw/ResetHttpGifId: Token fehlt oder falsch"]
+
+
 def test_post_hat_zeitgrenze_und_folgt_keiner_umleitung(fake_sitzung):
     gesehen = {}
     original = fake_sitzung.post
@@ -181,6 +187,34 @@ def test_helligkeit_fehlschlag_wird_nicht_gemerkt(fake_sitzung):
     _ok(fake_sitzung)
     assert r(p.helligkeit(fake_sitzung, ADR, None, 90)) is True
     assert len(fake_sitzung.aufrufe) == 2
+    fake_sitzung.antworte(ADR, json={"error_code": 1})
+    assert r(p.helligkeit(fake_sitzung, ADR, None, 10)) is False
+    _ok(fake_sitzung)
+    assert r(p.helligkeit(fake_sitzung, ADR, None, 90)) is True
+    assert len(fake_sitzung.aufrufe) == 4  # nach dem Fehlschlag gilt auch die alte 90 nicht mehr als sicher
+
+
+@pytest.mark.parametrize("an, code, vergessen", [(True, 0, True), (False, 0, False), (True, 1, True), (False, 1, True)])
+def test_schalte_vergisst_helligkeit(fake_sitzung, an, code, vergessen):  # R-PX-17 a, b
+    _ok(fake_sitzung)
+    p = pixoo.Pixoo()
+    r(p.helligkeit(fake_sitzung, ADR, None, 90))
+    fake_sitzung.antworte(ADR, json={"error_code": code})
+    assert r(p.schalte(fake_sitzung, ADR, None, an)) is (code == 0)
+    _ok(fake_sitzung)
+    r(p.helligkeit(fake_sitzung, ADR, None, 90))
+    assert _befehle(fake_sitzung).count("Channel/SetBrightness") == (2 if vergessen else 1)
+
+
+def test_helligkeit_alle_5_min_auch_bei_staendig_neuem_bild(fake_sitzung):  # R-PX-17 c
+    _ok(fake_sitzung)
+    p, gesendet = pixoo.Pixoo(), []
+    for m in range(13):  # die Uhrzeit ändert das Bild jede Minute
+        _zeige(p, fake_sitzung, bild=bytes([m]) * 12288, jetzt=JETZT + timedelta(minutes=m))
+        r(p.helligkeit(fake_sitzung, ADR, None, 90))
+        if _befehle(fake_sitzung)[-1] == "Channel/SetBrightness":
+            gesendet.append(m)
+    assert gesendet == [0, 5, 10]
 
 
 def test_schalte_an_erzwingt_naechstes_bild(fake_sitzung):
@@ -256,8 +290,8 @@ def test_herzschlag_und_fehlschlag_vergessen_helligkeit(fake_sitzung):
         r(p.helligkeit(fake_sitzung, ADR, None, 90))
         return len(fake_sitzung.aufrufe) > vorher
 
+    _zeige(p, fake_sitzung)  # wie im Kern: erst das Bild, dann die Helligkeit (R-PX-11)
     assert helligkeit_gesendet()
-    _zeige(p, fake_sitzung)
     _zeige(p, fake_sitzung)
     assert not helligkeit_gesendet()
     _zeige(p, fake_sitzung, jetzt=JETZT + timedelta(minutes=5))  # Herzschlag

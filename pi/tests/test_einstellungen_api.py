@@ -349,7 +349,7 @@ def test_passwort_setzen_nur_ueber_heimnetz_ip_oder_local(u, host):
     async def t(c):
         status, inhalt, r = await c.post("/api/passwort-setzen", {"passwort": PW}, host=host)
         assert status == 403, (host, status)
-        assert inhalt == {"fehler": "Ersteinrichtung bitte über die Adresse aus dem QR-Code."}
+        assert inhalt == {"fehler": "Ersteinrichtung bitte über die Heimnetz-Adresse des Pi (wandanzeige.local oder die IP aus hostname -I)."}
         assert "sitzung" not in r.cookies
         assert not u.pfade["geheimnisse"].exists()
     u.lauf(t)

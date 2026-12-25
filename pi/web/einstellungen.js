@@ -361,12 +361,12 @@ function seitePixoo(z) {
       h("p", { text: "Hardware 90/92: Port 80, Pfad /post, Token nötig · Hardware 96: Port 9000, Pfad /divoom_api, kein Token" }),
       feld("pixoo.port", "Port", port),
       feld("pixoo.pfad", "Pfad", pfad),
-      geheimFeld("pixoo_token", "Token des Pixoo", z),
-      feld("pixoo.helligkeit_tag", "Helligkeit am Tag (0 bis 100)", tag),
+      geheimFeld("pixoo_token", "Token des Pixoo", z, "Nur falls das Gerät einen Token verlangt (Hardware 90/92, Port 80); er steht in der Divoom-App beim Gerät. Wird nie angezeigt und nie gesichert, nach einer Wiederherstellung neu eintragen."),
+      feld("pixoo.helligkeit_tag", "Helligkeit am Tag (0 bis 100)", tag, "höchstens 90 empfohlen; bei 100 sind Abstürze gemeldet"),
       feld("pixoo.helligkeit_nacht", "Helligkeit nachts (0 bis 100)", nacht),
       h("div", { className: "feld", "data-feld": "pixoo.summer" }, summer.knoten, h("div", { className: "fehler", role: "alert" })),
       h("div", { className: "feld", "data-feld": "pixoo.kuerzel" },
-        h("p", { text: "Kürzel für Ziele, höchstens 3 Buchstaben oder Ziffern. Ohne Eintrag zeigt der Pixoo die ersten 3 Zeichen des Ziels." }),
+        h("p", { text: "Kürzel für Ziele, höchstens 3 Buchstaben oder Ziffern. Ohne Eintrag zeigt der Pixoo die ersten 3 Zeichen des Ziels. Schreibe das Ziel genau so, wie es in der Abfahrtsliste steht (Groß-/Kleinschreibung zählt)." }),
         liste,
         h("button", { type: "button", text: "Zeile hinzufügen", on: { click: () => { zeilen.push(["", ""]); zeichne(); } } }),
         h("div", { className: "fehler", role: "alert" }))),
@@ -435,9 +435,9 @@ function seiteHilfe() {
     h("p", { text: "Wenn die Seite meldet, dass die Datei mit Passwort und Zugangsdaten beschädigt ist, kannst du dich nicht mehr anmelden. Deine Einstellungen sind davon nicht betroffen. Lässt sich die Datei noch lesen, legt die Wandanzeige zur Sicherheit eine Kopie daneben ab; die Datei selbst bleibt unverändert. Ein neues Passwort kannst du erst festlegen, wenn sie beiseitegeräumt ist." }),
     h("ol", {},
       h("li", { text: "Die beschädigte Datei muss einmal beiseitegeräumt werden. Das geht nur am Pi selbst: per SSH (Fernzugriff auf die Befehlszeile des Pi) oder mit einer Tastatur am Pi; der Befehl steht in der Anleitung WIEDERHERSTELLEN." }),
-      h("li", { text: "Starte die Wandanzeige neu (Strom kurz trennen). Der Hinweis verschwindet, und der Bildschirm zeigt von selbst einen QR-Code zur Einstellungsseite, weil noch kein Passwort gesetzt ist." }),
-      h("li", { text: "Scanne den QR-Code mit dem Handy oder tippe die Adresse ein, die auf dem Bildschirm unter dem QR-Code steht. Tippe dann auf „Zum ersten Mal hier? Passwort festlegen“ und lege ein neues Passwort fest." }),
-      h("li", { text: "Trage danach die Schlüssel neu ein: auf der Seite „Verbindungen“ den Schlüssel für die Alexa-Verbindung (hast du ihn nicht mehr, einen neuen erzeugen und denselben Wert im Worker hinterlegen, siehe Anleitung WIEDERHERSTELLEN) und die Zugangsdaten für die Zug-Abfahrten, dazu die Zugangsdaten auf den Seiten Warnungen, Kalender und To-dos. Ohne den Schlüssel für die Alexa-Verbindung bleibt Alexa stumm." }))) };
+      h("li", { text: "Starte die Wandanzeige neu (Strom kurz trennen). Der Hinweis verschwindet." }),
+      h("li", { text: "Finde zuerst die IP-Adresse (Netzwerk-Adresse) des Pi heraus: am Pi mit dem Befehl hostname -I oder in der Geräteliste deines Routers. Öffne dann am Handy oder PC im Browser http://<IP-Adresse>:8080/einstellungen, tippe auf „Zum ersten Mal hier? Passwort festlegen“ und lege ein neues Passwort fest. Ist der Pixoo eingerichtet und braucht er keinen Token, zeigt er zusätzlich einen QR-Code, der zur selben Seite führt." }),
+      h("li", { text: "Trage danach die Schlüssel neu ein: auf der Seite „Verbindungen“ den Schlüssel für die Alexa-Verbindung (hast du ihn nicht mehr, einen neuen erzeugen und denselben Wert im Worker hinterlegen, siehe Anleitung WIEDERHERSTELLEN) und die Zugangsdaten für die Zug-Abfahrten, dazu die Zugangsdaten auf den Seiten Warnungen, Kalender und To-dos und, falls nötig, den Token des Pixoo. Ohne den Schlüssel für die Alexa-Verbindung bleibt Alexa stumm." }))) };
 }
 
 const SEITEN = [
@@ -511,7 +511,8 @@ async function speichern(form, seite) {
 function zeigeMenue() {
   zurueck.hidden = true;
   inhalt.replaceChildren(h("nav", { className: "menue", "aria-label": "Einstellungen" },
-    SEITEN.map(([id, titel]) => h("a", { className: "menuepunkt", href: `#/${id}`, text: titel }))));
+    SEITEN.map(([id, titel]) => h("a", { className: "menuepunkt", href: `#/${id}`, text: titel })),
+    h("a", { className: "menuepunkt", href: "/anzeige", text: "Anzeige öffnen" })));
 }
 
 let ohneZustand = null; // zeichnet Anmeldung oder Fehlersatz neu, solange `zustand` fehlt
@@ -566,7 +567,7 @@ function zeigeLogin(hinweis) {
         zeile("pw", "Passwort", pw), h("button", { type: "submit", className: "haupt", text: "Anmelden" })),
       h("details", {}, h("summary", { text: "Zum ersten Mal hier? Passwort festlegen" }),
         h("form", { novalidate: true, on: { submit: e => { e.preventDefault(); los("/api/passwort-setzen", { passwort: neuPw.value }); } } },
-          h("p", { text: "Mindestens 8 Zeichen. Öffne diese Seite dafür über die Adresse aus dem QR-Code auf dem Bildschirm." }),
+          h("p", { text: "Mindestens 8 Zeichen. Öffne diese Seite dafür über die IP-Adresse des Pi (am Pi mit hostname -I, sonst im Router nachsehen) oder über den QR-Code auf der Anzeige, falls einer erscheint." }),
           zeile("neu-pw", "Neues Passwort", neuPw), h("button", { type: "submit", text: "Passwort festlegen" }))),
       h("details", {}, h("summary", { text: "Passwort vergessen? Mit Code vom Bildschirm" }),
         h("form", { novalidate: true, on: { submit: e => { e.preventDefault(); los("/api/passwort-neu", { code: code.value.trim(), passwort: codePw.value }); } } },
