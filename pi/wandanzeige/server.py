@@ -1,8 +1,13 @@
-"""Server der Wandanzeige (A1.9): /anzeige, /api/zustand und genau vier statische Dateien, nur von localhost."""
+"""Server der Wandanzeige (A1.9, PX4): /anzeige, /api/zustand und genau vier statische Dateien.
+
+Von localhost frei (Kiosk), aus dem Heimnetz nur mit der Passwort-Sitzung der Einstellungsseite, sonst gar nicht.
+"""
 import ipaddress
 from pathlib import Path
 
 from aiohttp import web
+
+from .einstellungen_api import ist_heimnetz
 
 # kein Einbetten in fremde Seiten, kein Raten des Inhaltstyps; keine weitere CSP (die Anzeige nutzt data:-Bilder)
 _SCHUTZ_KOPF = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
@@ -26,16 +31,22 @@ async def _schutz_kopfzeilen(request, antwort):
     antwort.headers.update(_SCHUTZ_KOPF)
 
 
-def erstelle_app(kern, web_ordner, uhr, einstellungen_routen=None) -> web.Application:
-    """uhr() liefert die Berlin-Zeit. einstellungen_routen (A1.10) bringen ihre eigene Heimnetz-Prüfung mit."""
+def erstelle_app(kern, web_ordner, uhr, einstellungen_routen=None, sitzung_ok=None) -> web.Application:
+    """uhr() liefert die Berlin-Zeit. einstellungen_routen (A1.10) bringen ihre eigene Heimnetz-Prüfung mit.
+    sitzung_ok(request) prüft die Sitzung (einstellungen_api.sitzungspruefer); ohne sie kommt nur Loopback durch."""
     web_ordner = Path(web_ordner)
 
-    def lokal(handler):
-        async def geschuetzt(request):
+    def geschuetzt(handler, seite):
+        async def pruefen(request):
             if not nur_lokal(request.remote):
-                raise web.HTTPForbidden(text="Nur auf diesem Gerät erreichbar.")
+                if sitzung_ok is None or not ist_heimnetz(request.remote):
+                    raise web.HTTPForbidden(text="Nur im Heimnetz erreichbar.")
+                if not sitzung_ok(request):
+                    if seite:
+                        raise web.HTTPFound("/einstellungen?weiter=anzeige")
+                    raise web.HTTPForbidden(text="Bitte anmelden.")
             return await handler(request)
-        return geschuetzt
+        return pruefen
 
     async def zustand(request):
         return web.json_response(kern.anzeige_daten(uhr()), headers={"Cache-Control": "no-store"})
@@ -47,8 +58,8 @@ def erstelle_app(kern, web_ordner, uhr, einstellungen_routen=None) -> web.Applic
 
     app = web.Application()
     app.on_response_prepare.append(_schutz_kopfzeilen)
-    app.add_routes([web.get("/api/zustand", lokal(zustand)),
-                    *(web.get(pfad, lokal(datei(name))) for pfad, name in _DATEIEN.items())])
+    app.add_routes([web.get("/api/zustand", geschuetzt(zustand, seite=False)),
+                    *(web.get(pfad, geschuetzt(datei(name), seite=pfad == "/anzeige")) for pfad, name in _DATEIEN.items())])
     if einstellungen_routen:
         app.add_routes(einstellungen_routen)
     return app

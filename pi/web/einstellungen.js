@@ -497,6 +497,8 @@ function zeigeLogin(hinweis) {
     fehler.textContent = "";
     try { await api(pfad, "POST", body); } catch (x) { fehler.textContent = x.text; return; }
     pw.value = neuPw.value = code.value = codePw.value = "";
+    // nur dieser eine Wert, nie eine Adresse aus dem Parameter (sonst offene Weiterleitung)
+    if (new URLSearchParams(location.search).get("weiter") === "anzeige") { location.replace("/anzeige"); return; }
     laden();
   };
   const zeile = (id, text, eingabe) => h("div", { className: "feld" }, h("label", { for: id, text }), eingabe);

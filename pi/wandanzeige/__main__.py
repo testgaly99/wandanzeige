@@ -135,7 +135,8 @@ async def starte(datenordner, *, quellen, ausgaenge, uhr, uhr_gestellt, uhr_gest
 
     kern = kern_klasse.laden(ordner, quellen, ausgaenge, uhr_gestellt, einstellungen_url=einstellungen_url)
     routen = einstellungen_api.routen(kern, {"geheimnisse": kern.geheimnisse_pfad, "web": web_ordner}, uhr)
-    runner = web.AppRunner(server.erstelle_app(kern, web_ordner, uhr, routen), shutdown_timeout=3)
+    sitzung_ok = einstellungen_api.sitzungspruefer(kern.geheimnisse_pfad, uhr)
+    runner = web.AppRunner(server.erstelle_app(kern, web_ordner, uhr, routen, sitzung_ok=sitzung_ok), shutdown_timeout=3)
     await runner.setup()
     gewaehlt = kern.einstellungen["port"] if port is None else port
     try:

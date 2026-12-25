@@ -6,11 +6,11 @@ from datetime import datetime, timedelta
 
 import pytest
 from aiohttp import DummyCookieJar, web
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from conftest import FakeKern, FakeUhr
 from wandanzeige import einstellungen
-from wandanzeige.einstellungen_api import EinmalCode, ist_heimnetz, passwort_hash, qr_svg, routen
+from wandanzeige.einstellungen_api import EinmalCode, ist_heimnetz, passwort_hash, qr_svg, routen, sitzungspruefer
 from wandanzeige.modelle import BERLIN, Ort
 from wandanzeige.quellen import QuelleFehler
 
@@ -674,4 +674,54 @@ def test_status_blendet_abgelaufene_pausen_aus(tmp_path):
     async def t(c):
         _, inhalt, _ = await c.get("/api/status", sitzung=await c.mit_passwort())
         assert inhalt["pausen"] == {"keine_fahrt_am": "2027-03-01"}  # heute zählt noch
+    u.lauf(t)
+
+
+# --- sitzungspruefer für die Anzeige (PX4) ---------------------------------------------------------------------
+
+def _anfrage(sitzung=None):
+    return make_mocked_request("GET", "/anzeige", headers={"Cookie": f"sitzung={sitzung}"} if sitzung else {})
+
+
+def test_sitzungspruefer_nimmt_nur_das_echte_cookie(u, caplog):
+    caplog.set_level("DEBUG")
+    ok, cookies = sitzungspruefer(u.pfade["geheimnisse"], u.uhr.jetzt), []
+
+    async def t(c):
+        gesetzt, angemeldet = await c.mit_passwort(), await c.anmelden()
+        cookies.extend([gesetzt, angemeldet])
+        assert ok(_anfrage(gesetzt)) is True and ok(_anfrage(angemeldet)) is True
+        verfaelscht = angemeldet[:-1] + ("1" if angemeldet[-1] == "0" else "0")
+        zufall, ablauf, sig = angemeldet.split(".")
+        for falsch in (None, "falsch", "a.b.c", verfaelscht, f"{zufall}.{int(ablauf) + 1}.{sig}"):
+            assert ok(_anfrage(falsch)) is False, falsch
+        u.uhr.vor(minuten=30 * 24 * 60)
+        assert ok(_anfrage(angemeldet)) is False  # nach 30 Tagen abgelaufen
+    u.lauf(t)
+    assert len(cookies) == 2 and not any(wert in m for wert in cookies for m in caplog.messages)
+
+
+def test_sitzungspruefer_folgt_einem_neuen_passwort(u):
+    ok = sitzungspruefer(u.pfade["geheimnisse"], u.uhr.jetzt)
+
+    async def t(c):
+        alt = await c.mit_passwort()
+        code = u.kern.einmal_code.neu(u.uhr.jetzt())
+        status, _, r = await c.post("/api/passwort-neu", {"code": code, "passwort": "neues-passwort-456"})
+        assert status == 204
+        assert ok(_anfrage(alt)) is False and ok(_anfrage(r.cookies["sitzung"].value)) is True
+    u.lauf(t)
+
+
+def test_sitzungspruefer_ohne_brauchbare_datei_ist_immer_falsch(u):
+    ok, pfad = sitzungspruefer(u.pfade["geheimnisse"], u.uhr.jetzt), u.pfade["geheimnisse"]
+
+    async def t(c):
+        sitzung = await c.mit_passwort()
+        assert ok(_anfrage(sitzung)) is True
+        for inhalt in ("{", "[]", "{}", '{"passwort_hash": ""}', '{"passwort_hash": "kein-hex"}', '{"passwort_hash": 5}'):
+            pfad.write_text(inhalt, encoding="utf-8")
+            assert ok(_anfrage(sitzung)) is False, inhalt
+        pfad.unlink()
+        assert ok(_anfrage(sitzung)) is False
     u.lauf(t)

@@ -11,6 +11,7 @@ import ipaddress
 import json
 import secrets
 import unicodedata
+from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
@@ -117,6 +118,18 @@ def _gueltiges_passwort(pw) -> str:
     if not isinstance(pw, str) or not PASSWORT_MIN <= len(pw) <= PASSWORT_MAX:
         raise _nein(web.HTTPBadRequest, f"Das Passwort braucht {PASSWORT_MIN} bis {PASSWORT_MAX} Zeichen.")
     return pw
+
+
+def sitzungspruefer(geheim_pfad, uhr) -> Callable[[web.Request], bool]:
+    """Sitzungsprüfung für die Anzeige (server.erstelle_app). Liest den Passwort-Hash bei jedem Aufruf neu, damit ein
+    neues Passwort sofort gilt. Jeder Fehler heißt „nicht angemeldet“: wirft nie und loggt nichts."""
+    def gueltig(request) -> bool:
+        try:
+            h = einstellungen.lade_geheimnisse(geheim_pfad).get("passwort_hash")
+            return _sitzung_gueltig(request.cookies.get("sitzung"), bytes.fromhex(h) if h else None, uhr())
+        except Exception:
+            return False
+    return gueltig
 
 
 def routen(kern, pfade, uhr) -> list[web.RouteDef]:

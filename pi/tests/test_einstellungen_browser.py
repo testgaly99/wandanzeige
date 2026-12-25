@@ -279,6 +279,56 @@ def test_kein_zugriff_ausserhalb_heimnetz_zeigt_text(abgemeldet, testseite):
     page.wait_for_selector("#login-fehler:has-text('Nur im Heimnetz erreichbar.')")
 
 
+# --- Umleitung zur Anzeige (PX4) -------------------------------------------------------
+def _anzeige_dazu(page, testseite):
+    """Echte Anzeige-Dateien neben der Probeseite; `/api/zustand` wie `server.py` erst nach dem Anmelden."""
+    def datei(route):
+        name = urlsplit(route.request.url).path[1:]
+        route.fulfill(path=str(WEB / ("anzeige.html" if name == "anzeige" else name)))
+
+    def zustand(route):
+        if any(methode == "POST" for methode, _, _ in testseite.aufrufe):
+            route.fulfill(path=str(VERTRAG / "anzeige_dashboard.json"))
+        else:
+            route.fulfill(status=403, body="Bitte anmelden.")
+    page.route(re.compile(r"/(anzeige(\.css|\.js)?|schriften/Inter\.ttf)$"), datei)
+    page.route("**/api/zustand", zustand)
+
+
+def test_anzeige_ohne_sitzung_fuehrt_ueber_die_anmeldung_zurueck(abgemeldet, testseite):
+    page = abgemeldet
+    _anzeige_dazu(page, testseite)
+    page.goto(testseite.basis + "/anzeige")  # Seite noch offen, Sitzung abgelaufen: 403 -> Anmeldung
+    page.wait_for_url(testseite.basis + "/einstellungen?weiter=anzeige")
+    page.get_by_label("Passwort", exact=True).fill(PASSWORT)
+    page.get_by_role("button", name="Anmelden").click()
+    page.wait_for_selector('body[data-ansicht="DASHBOARD"]', state="attached")
+    assert page.url == testseite.basis + "/anzeige"
+    assert page.js_fehler == []
+
+
+def test_passwort_festlegen_fuehrt_zur_anzeige(abgemeldet, testseite):
+    page = abgemeldet
+    _anzeige_dazu(page, testseite)
+    page.goto(testseite.basis + "/einstellungen?weiter=anzeige")
+    page.get_by_text("Zum ersten Mal hier?").click()
+    page.get_by_label("Neues Passwort", exact=True).fill(PASSWORT)
+    page.get_by_role("button", name="Passwort festlegen").click()
+    page.wait_for_url(testseite.basis + "/anzeige")
+
+
+@pytest.mark.parametrize("weiter", ["https://fremd.example.invalid/", "//fremd.example.invalid", "/anzeige", "Anzeige",
+                                    "javascript:alert(1)", "x&weiter=anzeige"])
+def test_weiter_kennt_nur_anzeige(abgemeldet, testseite, weiter):
+    page = abgemeldet
+    page.goto(f"{testseite.basis}/einstellungen?weiter={weiter}")
+    page.get_by_label("Passwort", exact=True).fill(PASSWORT)
+    page.get_by_role("button", name="Anmelden").click()
+    page.wait_for_selector("nav.menue")
+    assert urlsplit(page.url).path == "/einstellungen"
+    assert all(u.startswith(testseite.basis) for u in page.urls)
+
+
 # --- Handy: Layout, Bedienbarkeit ----------------------------------------------------
 JS_ZU_KLEIN = """() => [...document.querySelectorAll('button, input, select, textarea, a.menuepunkt, summary')]
   .filter(e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden')

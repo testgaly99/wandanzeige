@@ -1,14 +1,15 @@
-"""Tests für server.py (A1.9): Anzeige-Server nur für localhost, Schutz-Kopfzeilen überall."""
+"""Tests für server.py (A1.9, PX4): Anzeige für localhost frei, im Heimnetz nur mit Sitzung, Schutz-Kopfzeilen überall."""
 import asyncio
 import json
 
-from aiohttp import web
+from aiohttp import ClientSession, CookieJar, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from conftest import FakeKern, FakeUhr
 from datetime import datetime
 
-from wandanzeige import einstellungen_api
+from wandanzeige import ausgaenge, demo, einstellungen_api, server
+from wandanzeige.__main__ import starte
 from wandanzeige.modelle import BERLIN
 from wandanzeige.server import erstelle_app, nur_lokal
 
@@ -24,7 +25,7 @@ async def _test_ip(request, handler):
     return await handler(request.clone(remote=request.headers.get("X-Test-Remote", "127.0.0.1")))
 
 
-def lauf(tmp_path, test, kern=None, routen=None):
+def lauf(tmp_path, test, kern=None, routen=None, sitzung_ok=None):
     kern = kern or FakeKern(rueckgaben={"anzeige_daten": {"ansicht": "DASHBOARD", "x": 1}})
     ordner = tmp_path / "web"
     for name, inhalt in DATEIEN.items():
@@ -35,7 +36,7 @@ def lauf(tmp_path, test, kern=None, routen=None):
     uhr = FakeUhr(datetime(2027, 3, 1, 7, 0, tzinfo=BERLIN))
 
     async def haupt():
-        app = erstelle_app(kern, ordner, uhr.jetzt, routen)
+        app = erstelle_app(kern, ordner, uhr.jetzt, routen, sitzung_ok=sitzung_ok)
         app.middlewares.insert(0, _test_ip)
         async with TestClient(TestServer(app)) as c:
             await test(c, kern, uhr)
@@ -176,3 +177,97 @@ def test_ohne_einstellungsrouten_gibt_es_keine_einstellungsseite(tmp_path):
     async def t(c, kern, uhr):
         assert (await c.get("/einstellungen")).status == 404
     lauf(tmp_path, t)
+
+
+# --- PX4: Heimnetz nur mit Passwort-Sitzung --------------------------------------------------------------------
+HEIM = {"X-Test-Remote": "192.168.1.5"}
+
+
+def _hat_kopf(r):
+    return all(r.headers.get(k) == v for k, v in KOPF.items())
+
+
+def test_heimnetz_ohne_sitzung_seite_umleitung_api_403(tmp_path):
+    async def t(c, kern, uhr):
+        r1 = await c.get("/anzeige", headers=HEIM, allow_redirects=False)
+        assert r1.status == 302 and r1.headers["Location"] == "/einstellungen?weiter=anzeige"
+        assert _hat_kopf(r1)
+        for pfad in ("/api/zustand", "/anzeige.js", "/anzeige.css", "/schriften/Inter.ttf"):
+            r2 = await c.get(pfad, headers=HEIM, allow_redirects=False)
+            assert r2.status == 403 and _hat_kopf(r2), pfad
+            assert await r2.text() == "Bitte anmelden."
+        assert kern.aufrufe == []
+    lauf(tmp_path, t, sitzung_ok=lambda r: False)
+
+
+def test_heimnetz_mit_sitzung_bekommt_alles(tmp_path):
+    async def t(c, kern, uhr):
+        for pfad in ("/anzeige", "/anzeige.js", "/anzeige.css", "/schriften/Inter.ttf", "/api/zustand"):
+            r = await c.get(pfad, headers=HEIM, cookies={"sitzung": "gut"}, allow_redirects=False)
+            assert r.status == 200, pfad
+    lauf(tmp_path, t, sitzung_ok=lambda r: r.cookies.get("sitzung") == "gut")
+
+
+def test_fremde_ip_bleibt_draussen_auch_mit_sitzung(tmp_path):
+    async def t(c, kern, uhr):
+        for ip in ("8.8.8.8", "::ffff:8.8.8.8", "kein-ip"):
+            for pfad in ("/anzeige", "/anzeige.js", "/api/zustand"):
+                r = await c.get(pfad, headers={"X-Test-Remote": ip, "X-Forwarded-For": "192.168.1.5"},
+                                cookies={"sitzung": "gut"}, allow_redirects=False)
+                assert r.status == 403 and _hat_kopf(r), (ip, pfad)
+                assert await r.text() == "Nur im Heimnetz erreichbar."
+        assert kern.aufrufe == []
+    lauf(tmp_path, t, sitzung_ok=lambda r: r.cookies.get("sitzung") == "gut")
+
+
+def test_ipv4_gemappt_aus_dem_heimnetz_braucht_sitzung(tmp_path):
+    async def t(c, kern, uhr):
+        kopf = {"X-Test-Remote": "::ffff:192.168.1.5"}
+        assert (await c.get("/anzeige", headers=kopf, allow_redirects=False)).status == 302
+        assert (await c.get("/api/zustand", headers=kopf)).status == 403
+        assert kern.aufrufe == []
+        assert (await c.get("/api/zustand", headers=kopf, cookies={"sitzung": "gut"})).status == 200
+    lauf(tmp_path, t, sitzung_ok=lambda r: r.cookies.get("sitzung") == "gut")
+
+
+def test_loopback_braucht_keine_sitzung(tmp_path):
+    async def t(c, kern, uhr):
+        for ip in ("127.0.0.1", "::1"):
+            for pfad in ("/anzeige", "/anzeige.js", "/api/zustand"):
+                r = await c.get(pfad, headers={"X-Test-Remote": ip}, allow_redirects=False)
+                assert r.status == 200, (ip, pfad)
+    lauf(tmp_path, t, sitzung_ok=lambda r: False)
+
+
+def test_ohne_pruefer_nur_loopback(tmp_path):
+    async def t(c, kern, uhr):
+        for pfad in ("/anzeige", "/api/zustand"):
+            r = await c.get(pfad, headers=HEIM, cookies={"sitzung": "gut"}, allow_redirects=False)
+            assert r.status == 403, pfad
+        assert (await c.get("/api/zustand")).status == 200
+    lauf(tmp_path, t, sitzung_ok=None)
+
+
+def test_programmstart_prueft_die_echte_sitzung(tmp_path, monkeypatch):
+    # Der Test erreicht den Server nur über 127.0.0.1: ohne die Loopback-Ausnahme zählt die Adresse als Heimnetz
+    monkeypatch.setattr(server, "nur_lokal", lambda remote: False)
+    uhr = FakeUhr(datetime(2027, 3, 1, 7, 0, tzinfo=BERLIN)).jetzt
+
+    async def haupt():
+        lauf = await starte(tmp_path / "daten", quellen=demo.DemoQuellen(uhr), ausgaenge=ausgaenge.Attrappe(), uhr=uhr,
+                            uhr_gestellt=True, host="127.0.0.1", port=0, ip_funktion=lambda: "192.0.2.7")
+        basis = f"http://127.0.0.1:{lauf.port}"
+
+        async def status(pfad):
+            async with s.get(basis + pfad, allow_redirects=False) as r:
+                return r.status
+        try:
+            async with ClientSession(cookie_jar=CookieJar(unsafe=True)) as s:  # unsafe: Cookies auch für IP-Adressen
+                assert (await status("/anzeige"), await status("/api/zustand")) == (302, 403)
+                async with s.post(basis + "/api/passwort-setzen", json={"passwort": "test-passwort-123"},
+                                  headers={"Origin": basis}) as r:
+                    assert r.status == 204
+                assert (await status("/anzeige"), await status("/api/zustand")) == (200, 200)
+        finally:
+            await lauf.beende()
+    asyncio.run(haupt())

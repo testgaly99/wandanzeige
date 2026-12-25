@@ -248,6 +248,7 @@ function fuss(d) {
 async function hole() {
   try {
     const antwort = await fetch('/api/zustand', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (antwort.status === 403) { location.replace('/einstellungen?weiter=anzeige'); return; } // Sitzung abgelaufen
     if (!antwort.ok) return;
     const text = await antwort.text();
     const d = JSON.parse(text);
