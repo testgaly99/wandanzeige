@@ -1,6 +1,6 @@
 # Wandanzeige
 
-Private Wandanzeige für Abfahrten im öffentlichen Nahverkehr, mit Echtzeitdaten (Verspätungen und Ausfälle). Läuft auf einem Raspberry Pi mit Bildschirm und wird per Alexa gesteuert.
+Private Wandanzeige für Abfahrten im öffentlichen Nahverkehr, mit Echtzeitdaten (Verspätungen und Ausfälle). Läuft auf einem Raspberry Pi ohne eigenen Bildschirm, zeichnet auf eine 64×64-LED-Tafel (Divoom Pixoo-64) im Heimnetz und wird per Alexa gesteuert. Die vollständige Ansicht gibt es zusätzlich im Browser (`/anzeige`, im Heimnetz mit Passwort). Der frühere Weg mit Display direkt am Pi (Kiosk-Browser) ruht, bleibt aber wählbar.
 
 Nur für den Eigenbedarf, nicht kommerziell. **Status:** im Aufbau, bisher nur am PC erprobt.
 
