@@ -8,7 +8,7 @@ Jeder Schritt hat drei Teile: **Was** du tust, **Warum**, und **Woran du erkenns
 
 ## Ablauf
 
-1. **Neue SD-Karte** mit Raspberry Pi OS beschreiben, den Pi starten und ins Netz bringen.
+1. **Neue SD-Karte** mit Raspberry Pi OS beschreiben, den Pi starten und ins Netz bringen. **Mit Pixoo:** Schritte 1 und 2 aus dem Abschnitt „Pi OS Lite“ unten nehmen.
    - *Warum:* Die alte Karte ist defekt, alles Weitere läuft auf der neuen.
    - *Erkennbar:* Du kannst dich am Pi anmelden und ein Terminal öffnen.
 2. **Programm holen und einrichten:** Programm-Ordner `wandanzeige` im Home-Verzeichnis ablegen (aus dem öffentlichen Programm-Repo klonen) und dort `bash code/einrichtung/einrichten.sh` ausführen.
@@ -34,6 +34,22 @@ Jeder Schritt hat drei Teile: **Was** du tust, **Warum**, und **Woran du erkenns
 8. **Geheimnisse auf der Einstellungsseite neu eintragen** (Tabelle unten).
    - *Warum:* Sie wurden nie gesichert. Erst danach laufen Kalender, Aufgaben, Handy-Meldungen, Lampen und Alexa wieder.
    - *Erkennbar:* Auf der Einstellungsseite zeigen die Quellen „ok“.
+
+## Pi OS Lite (64-bit), ANZEIGE=pixoo
+
+Gilt für den Pi ohne eigenen Bildschirm, der die Pixoo-64-Anzeige übers Heimnetz beschickt. Seine Schritte 1 und 2 ersetzen die Schritte 1 und 2 im Ablauf oben, ab Schritt 3 geht es dort weiter. Schritt 3 hier (Pixoo eintragen) kommt bei einer Wiederherstellung erst **nach Schritt 6 oben**.
+
+1. **SD-Karte mit dem Raspberry Pi Imager beschreiben** und als System **Raspberry Pi OS Lite (64-bit)** wählen, nicht die Desktop-Fassung. In den Einstellungen des Imagers Benutzer, Netzwerk und **SSH** eintragen.
+   - *Warum:* Ohne Bildschirm braucht es keine Desktop-Oberfläche und keinen Browser, das spart Arbeitsspeicher. SSH (Anmeldung übers Netz) ist dann der einzige Weg auf den Pi.
+   - *Erkennbar:* Nach dem Start kannst du dich vom PC aus per `ssh <benutzer>@<IP-Adresse>` anmelden.
+2. **Programm holen und einrichten:** erst `sudo apt-get update && sudo apt-get install -y git`, dann wie oben in Schritt 2 klonen und im Ordner `wandanzeige` `ANZEIGE=pixoo bash code/einrichtung/einrichten.sh` ausführen. `pixoo` ist der Startwert, ohne die Variable passiert dasselbe.
+   - *Warum:* `git` braucht es schon zum Klonen, also bevor das Skript laufen kann. Bei `pixoo` installiert das Skript weder Chromium noch Kiosk-Autostart und Backlight-Regel.
+   - *Erkennbar:* Die Schritte 4, 5 und 8 melden „uebersprungen (ANZEIGE=pixoo)“, am Ende steht „Fertig.“.
+3. **Pixoo auf der Einstellungsseite eintragen:** Am PC oder Handy `http://<IP-Adresse>:8080/einstellungen` öffnen (die IP-Adresse des Pi zeigt `hostname -I`). Ist noch kein Passwort gesetzt, „Zum ersten Mal hier?“ wählen und eines festlegen. Der QR-Code kann auf der Pixoo erst erscheinen, nachdem ihre IP eingetragen ist. Bei einer Wiederherstellung erst nach Schritt 6 oben, weil das Zurückschreiben `einstellungen.json` ganz überschreibt; dann fehlt meist nur der Token. Einzutragen sind IP-Adresse, Port und Pfad der Pixoo, dazu `pixoo_token`, falls das Gerät einen verlangt.
+   - *Warum:* IP, Port und Pfad liegen in `einstellungen.json` und kommen mit der Sicherung zurück. Der Token liegt in `geheimnisse.json`, wird nicht gesichert und muss nach einer Wiederherstellung neu eingetragen werden.
+   - *Erkennbar:* Die Pixoo zeigt die Uhrzeit.
+
+Für den alten Weg mit Display direkt am Pi: die Desktop-Fassung von Raspberry Pi OS wählen und `ANZEIGE=kiosk bash code/einrichtung/einrichten.sh` ausführen, danach in `einstellungen.json` `bildschirm_methode` auf `wlr-randr` stellen.
 
 ## Geheimnisse
 
