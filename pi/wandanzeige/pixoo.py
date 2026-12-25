@@ -1,0 +1,149 @@
+"""Sender für den Pixoo-64 über die lokale HTTP-Schnittstelle des Herstellers.
+
+Regeln wie in ausgaenge.py: nie werfen; geloggt werden nur Befehlsname und Ausnahme-Typ bzw.
+HTTP-Status/error_code, nie Adresse oder Token (aiohttp-Fehlertexte enthalten die URL).
+"""
+import asyncio
+import base64
+import logging
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import aiohttp
+
+from wandanzeige.modelle import UTC
+
+log = logging.getLogger(__name__)
+
+ZEITGRENZE_S = 3                      # Startwert
+RESET_NACH = 100                      # Bilder bis Draw/ResetHttpGifId
+HERZSCHLAG = timedelta(minutes=5)     # erneut senden, auch ohne Änderung
+
+
+def adresse_aus(e: dict) -> str | None:
+    p = e["pixoo"]
+    ip = p["ip"]
+    if not ip:
+        return None
+    if ":" in ip:  # IPv6 braucht in einer URL Klammern
+        ip = f"[{ip}]"
+    return f"http://{ip}:{p['port']}{p['pfad']}"
+
+
+class Pixoo:
+    def __init__(self) -> None:
+        self._letztes: bytes | None = None
+        self._gesendet_am: datetime | None = None
+        self._pic_id = 0
+        self._seit_reset = 0
+        self._an: bool | None = None
+        self._helligkeit: int | None = None
+
+    async def befehl(self, sitzung, adresse: str, token: str | None, daten: dict) -> dict | None:
+        name = daten.get("Command")
+        try:
+            if token:
+                daten = {**daten, "DeviceToken": int(token) if token.isdecimal() else token}
+            async with sitzung.post(adresse, json=daten, allow_redirects=False,  # Token nie weiterreichen
+                                    timeout=aiohttp.ClientTimeout(total=ZEITGRENZE_S)) as antwort:
+                if antwort.status != 200:
+                    log.warning("Pixoo %s: HTTP %s", name, antwort.status)
+                    return None
+                inhalt = await antwort.json(content_type=None)  # das Gerät muss den Typ nicht richtig setzen
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
+            log.warning("Pixoo %s: Fehler %s", name, type(e).__name__)
+            return None
+        if not isinstance(inhalt, dict) or inhalt.get("error_code") != 0:
+            code = inhalt.get("error_code") if isinstance(inhalt, dict) else None
+            log.warning("Pixoo %s: error_code %s", name, code if isinstance(code, int) else "unbekannt")
+            return None
+        return inhalt
+
+    async def _ok(self, sitzung, adresse, token, daten) -> bool:
+        return await self.befehl(sitzung, adresse, token, daten) is not None
+
+    async def zeige(self, sitzung, adresse: str, token: str | None, bild: bytes, jetzt: datetime) -> bool:
+        # eine zurückgestellte Uhr (negatives Alter) sendet erneut
+        if bild == self._letztes:
+            if timedelta(0) <= jetzt.astimezone(UTC) - self._gesendet_am.astimezone(UTC) < HERZSCHLAG:
+                return True
+            self._helligkeit = None  # Herzschlag: war das Gerät stromlos, auch Helligkeit neu senden
+        self._letztes = None  # bis zum Erfolg ist unklar, was das Gerät zeigt
+        if self._pic_id == 0 or self._seit_reset >= RESET_NACH:
+            if not await self._ok(sitzung, adresse, token, {"Command": "Draw/ResetHttpGifId"}):
+                self._helligkeit = None
+                return False
+            self._pic_id = self._seit_reset = 0
+        self._pic_id += 1
+        if not await self._ok(sitzung, adresse, token, {
+                "Command": "Draw/SendHttpGif", "PicNum": 1, "PicWidth": 64, "PicOffset": 0,
+                "PicID": self._pic_id, "PicSpeed": 1000, "PicData": base64.b64encode(bild).decode("ascii")}):
+            self._helligkeit = None
+            return False
+        self._letztes, self._gesendet_am = bild, jetzt
+        self._seit_reset += 1
+        return True
+
+    async def schalte(self, sitzung, adresse: str, token: str | None, an: bool) -> bool:
+        if not await self._ok(sitzung, adresse, token, {"Command": "Channel/OnOffScreen", "OnOff": int(an)}):
+            return False
+        self._an = an
+        if an:
+            self._letztes = None  # das nächste Bild geht sicher raus
+        return True
+
+    async def helligkeit(self, sitzung, adresse: str, token: str | None, wert: int) -> bool:
+        if wert == self._helligkeit:
+            return True
+        if not await self._ok(sitzung, adresse, token, {"Command": "Channel/SetBrightness", "Brightness": wert}):
+            return False
+        self._helligkeit = wert
+        return True
+
+    async def summer(self, sitzung, adresse: str, token: str | None) -> bool:
+        return await self._ok(sitzung, adresse, token, {
+            "Command": "Device/PlayBuzzer", "ActiveTimeInCycle": 500, "OffTimeInCycle": 500, "PlayTotalTime": 1500})
+
+    async def erreichbar(self, sitzung, adresse: str, token: str | None) -> dict | None:
+        return await self.befehl(sitzung, adresse, token, {"Command": "Channel/GetAllConf"})
+
+
+class PixooAttrappe(Pixoo):
+    """Wie Pixoo, ohne Netz. `protokoll` enthält, was beim Gerät angekommen wäre (antwortet=False:
+    nichts, alles schlägt fehl). vorschau_pfad schreibt bei jedem gesendeten Bild ein PNG (Demo)."""
+
+    def __init__(self, antwortet: bool = True, vorschau_pfad: Path | None = None) -> None:
+        super().__init__()
+        self.antwortet, self.vorschau_pfad = antwortet, vorschau_pfad
+        self.protokoll: list[tuple] = []
+        self._ohne_renderer = False
+
+    async def befehl(self, sitzung, adresse: str, token: str | None, daten: dict) -> dict | None:
+        if not self.antwortet:
+            return None
+        name = daten["Command"]
+        if name == "Draw/SendHttpGif":
+            bild = base64.b64decode(daten["PicData"])
+            self.protokoll.append(("bild", len(bild)))
+            self._schreibe_vorschau(bild)
+        elif name == "Channel/OnOffScreen":
+            self.protokoll.append(("an", bool(daten["OnOff"])))
+        elif name == "Channel/SetBrightness":
+            self.protokoll.append(("helligkeit", daten["Brightness"]))
+        elif name == "Device/PlayBuzzer":
+            self.protokoll.append(("summer",))
+        elif name == "Channel/GetAllConf":
+            self.protokoll.append(("erreichbar",))
+        return {"error_code": 0}
+
+    def _schreibe_vorschau(self, bild: bytes) -> None:
+        if self.vorschau_pfad is None or self._ohne_renderer:
+            return
+        try:
+            from wandanzeige.pixoo_bild import als_png
+            self.vorschau_pfad.write_bytes(als_png(bild))
+        except ImportError:
+            self._ohne_renderer = True
+            log.warning("Pixoo-Vorschau: Renderer fehlt, kein PNG")
+        except (OSError, ValueError) as e:
+            log.warning("Pixoo-Vorschau: Fehler %s", type(e).__name__)
