@@ -3,7 +3,8 @@
 Verbindet die Teile: Kern (Takt alle 5 s), Server für Anzeige und Einstellungsseite, Brücke zum Worker.
 Neben `demo.py` die einzige Datei, die die echte Uhr liest (PF4); alle anderen bekommen `jetzt` übergeben.
 Der Server lauscht nur auf IPv4 `0.0.0.0` (Handys mit globaler IPv6-Adresse bekämen daheim sonst 403, A1.10 I2);
-wer zugreifen darf, entscheiden `server.nur_lokal` (Anzeige) und `einstellungen_api.ist_heimnetz` (Einstellungen).
+die Anzeige ist auf dem Pi selbst ohne Anmeldung erreichbar, aus dem Heimnetz nur mit der Passwort-Sitzung
+der Einstellungsseite (`server.py`, `einstellungen_api.ist_heimnetz`).
 """
 import argparse
 import asyncio
@@ -22,6 +23,7 @@ from aiohttp import web
 
 from . import ausgaenge as echte_ausgaenge
 from . import befehle, bruecke, demo, einstellungen_api, server
+from . import pixoo as pixoo_modul
 from .kern import Kern, echte_quellen
 from .modelle import BERLIN
 
@@ -123,7 +125,7 @@ class Lauf:
 
 async def starte(datenordner, *, quellen, ausgaenge, uhr, uhr_gestellt, uhr_gestellt_fn=None, kern_klasse=Kern,
                  host=HOST, port=None, ip_funktion=heim_ip, takt_s=TAKT_S, verbinde=bruecke.verbinde,
-                 web_ordner=WEB_ORDNER) -> Lauf:
+                 web_ordner=WEB_ORDNER, pixoo=None) -> Lauf:
     """Legt den Datenordner an, lädt den Kern, öffnet den Server (Port 0 = vom System) und startet den Takt.
     `port=None` nimmt den Port aus den Einstellungen. Ist er belegt: PortBelegt, vorher wird alles wieder geschlossen."""
     ordner = Path(datenordner)
@@ -133,7 +135,7 @@ async def starte(datenordner, *, quellen, ausgaenge, uhr, uhr_gestellt, uhr_gest
     def einstellungen_url() -> str:
         return f"http://{ip_funktion()}:{echter_port[0]}/einstellungen"
 
-    kern = kern_klasse.laden(ordner, quellen, ausgaenge, uhr_gestellt, einstellungen_url=einstellungen_url)
+    kern = kern_klasse.laden(ordner, quellen, ausgaenge, uhr_gestellt, einstellungen_url=einstellungen_url, pixoo=pixoo)
     routen = einstellungen_api.routen(kern, {"geheimnisse": kern.geheimnisse_pfad, "web": web_ordner}, uhr)
     sitzung_ok = einstellungen_api.sitzungspruefer(kern.geheimnisse_pfad, uhr)
     runner = web.AppRunner(server.erstelle_app(kern, web_ordner, uhr, routen, sitzung_ok=sitzung_ok), shutdown_timeout=3)
@@ -196,12 +198,16 @@ async def betrieb(args, *, host=HOST, port=None, bei_bereit=None, ip_funktion=he
         uhr = demo.beschleunigte_uhr(start, tempo)
         ordner = aufraeumen = Path(tempfile.mkdtemp(prefix="wandanzeige-demo-"))  # nie der echte Datenordner
         demo.bereite_datenordner(ordner, start, port=8081 if args.port is None else args.port)
+        vorschau = ordner / "pixoo.png"
+        log.info("Pixoo-Vorschau: %s", vorschau)
         optionen = dict(quellen=demo.DemoQuellen(uhr), ausgaenge=echte_ausgaenge.Attrappe(), uhr_gestellt=True,
-                        kern_klasse=demo.DrehbuchKern, takt_s=TAKT_S / tempo)
+                        kern_klasse=demo.DrehbuchKern, takt_s=TAKT_S / tempo,
+                        pixoo=pixoo_modul.PixooAttrappe(vorschau_pfad=vorschau))
     else:
         ordner, uhr = args.datenordner or STANDARD_DATENORDNER, echte_uhr
         optionen = dict(quellen=echte_quellen(), ausgaenge=echte_ausgaenge, uhr_gestellt_fn=uhr_gestellt_echt,
-                        uhr_gestellt=await asyncio.to_thread(uhr_gestellt_echt))
+                        uhr_gestellt=await asyncio.to_thread(uhr_gestellt_echt),
+                        pixoo=pixoo_modul.Pixoo())
     try:
         lauf = await starte(ordner, uhr=uhr, host=host, port=port, ip_funktion=ip_funktion, **optionen)
         try:

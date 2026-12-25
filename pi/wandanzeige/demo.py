@@ -151,7 +151,8 @@ def demo_einstellungen(start: datetime, port: int = 8081) -> dict:
     return {"heimat": {"name": heim.name, "lat": heim.lat, "lon": heim.lon, "stop_id": heim.stop_id},
             "openboards_station": "demo", "repo_url": "https://example.invalid/demo", "fussweg_min": 5,
             "schlaf_ab": "00:00", "spaetestens_wach": "00:01", "feiertage_bayern": False,
-            "todoist_projekt": "Demo", "port": port, "bildschirm_methode": "schwarz",
+            "todoist_projekt": "Demo", "port": port, "bildschirm_methode": "pixoo",
+            "pixoo": {**ein.STANDARD["pixoo"], "ip": "127.0.0.1"},  # die Attrappe ruft nichts auf
             "voice_monkey_geraete": {"lampen": "demo-lampen", "ansage": "demo-ansage"},
             "feste_fahrten": [{"name": "Demo", "wochentage": list(range(7)), "zeit": fahrt.strftime("%H:%M"),
                                "ankunft": False, "ziel": {"name": ziel.name, "lat": ziel.lat, "lon": ziel.lon,

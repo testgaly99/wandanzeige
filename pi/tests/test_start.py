@@ -14,7 +14,7 @@ import pytest
 
 import wandanzeige.__main__ as haupt
 from conftest import FakeSitzung, FakeUhr
-from wandanzeige import ausgaenge, demo, einstellungen as ein
+from wandanzeige import ausgaenge, demo, einstellungen as ein, pixoo
 from wandanzeige.modelle import BERLIN, UTC, Ansicht, Status
 from wandanzeige.kontingente import standard_kontingente
 from wandanzeige.quellen import kalender, openboards, todoist, transitous
@@ -655,3 +655,32 @@ def test_port_ohne_demo_wird_mit_exit_2_abgelehnt(capsys):
         haupt.main(["--port", "8099"])
     assert x.value.code == 2
     assert "--port gibt es nur mit --demo" in capsys.readouterr().err
+
+
+# --- PX3: Pixoo --------------------------------------------------------------------------------------------------
+def test_demo_schreibt_pixoo_vorschau_in_den_tempordner(caplog):
+    args = haupt.baue_parser().parse_args(["--demo", "--start", "2027-03-01T07:00:00+01:00", "--tempo", "1"])
+    gesehen = {}
+
+    async def bereit(lauf, stop):
+        ziel = lauf.kern.zustand_pfad.parent / "pixoo.png"
+        await warte(ziel.exists)
+        gesehen.update(kopf=ziel.read_bytes()[:4], pfad=str(ziel), art=type(lauf.kern.pixoo))
+        stop.set()
+
+    with caplog.at_level("INFO"):
+        r(haupt.betrieb(args, host="127.0.0.1", port=0, bei_bereit=bereit))
+    assert gesehen["art"] is pixoo.PixooAttrappe and gesehen["kopf"] == b"\x89PNG"
+    assert f"Pixoo-Vorschau: {gesehen['pfad']}" in caplog.text
+
+
+def test_echter_betrieb_uebergibt_den_echten_pixoo(tmp_path, ohne_echte_ausgaenge):
+    args = haupt.baue_parser().parse_args(["--datenordner", str(tmp_path / "daten")])
+    gesehen = {}
+
+    async def bereit(lauf, stop):
+        gesehen["art"] = type(lauf.kern.pixoo)
+        stop.set()
+
+    r(haupt.betrieb(args, host="127.0.0.1", port=0, bei_bereit=bereit))
+    assert gesehen["art"] is pixoo.Pixoo

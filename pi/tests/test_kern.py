@@ -17,6 +17,7 @@ from wandanzeige.einstellungen import STANDARD
 from wandanzeige.einstellungen_api import routen
 from wandanzeige.kern import Kern, brauche_abruf, echte_quellen, veraltet
 from wandanzeige.modelle import BERLIN, UTC, Ansicht, Ort
+from wandanzeige.pixoo import PixooAttrappe
 from wandanzeige.quellen import QuelleFehler
 from wandanzeige.quellen.transitous import parse_plan
 from wandanzeige.warnungen import HINWEIS_VOICE_MONKEY
@@ -700,12 +701,12 @@ def test_neustart_nach_01_00_mit_alter_route_schliesst_sie(tmp_path):
 
 
 def test_bildschirm_aus_nachts_und_an_nach_bildschirm_an(tmp_path):
-    a = Aufbau(tmp_path)
+    a = Aufbau(tmp_path, einst={"bildschirm_methode": "wlr-randr"})
     r(a.kern.takt(hm(2, 0)))
-    assert a.aus.protokoll[-1] == ("bildschirm", False, "pixoo")
+    assert a.aus.protokoll[-1] == ("bildschirm", False, "wlr-randr")
     a.kern.bildschirm_an(hm(2, 1))
     r(a.kern.takt(hm(2, 1, 5)))
-    assert a.aus.protokoll[-1] == ("bildschirm", True, "pixoo")
+    assert a.aus.protokoll[-1] == ("bildschirm", True, "wlr-randr")
     assert a.kern.anzeige_daten(hm(2, 1, 5))["ansicht"] == "DASHBOARD"
 
 
@@ -1406,3 +1407,105 @@ def test_frischer_pi_ohne_heimnetz_zeigt_dauerhaft_den_hinweis(tmp_path):  # R19
     r(k.takt(hm(11, 45, 5)))
     d = k.anzeige_daten(hm(11, 45, 6))
     assert d["ansicht"] == "EINSTELLUNGEN_QR" and d["hinweis"] is None  # kein alter Hinweis neben dem QR-Code
+
+
+# --- Pixoo (PX3) --------------------------------------------------------------------------
+PIX = {**EINST, "bildschirm_methode": "pixoo", "pixoo": {**STANDARD["pixoo"], "ip": "192.168.1.50"}}
+
+
+def kern_mit(tmp_path, einst, **kw):
+    a = Aufbau(tmp_path, einst=einst, uhr_gestellt=kw.pop("uhr_gestellt", True), pixoo=kw.pop("pixoo", None))
+    if "ausgaenge" in kw:
+        a.kern.aus = kw.pop("ausgaenge")
+    assert not kw
+    return a.kern
+
+
+def test_pixoo_bekommt_bild_nur_bei_methode_pixoo(tmp_path):
+    a = PixooAttrappe()
+    k = kern_mit(tmp_path, PIX, pixoo=a)
+    r(k.takt(hm(7, 5)))
+    assert ("bild", 12288) in a.protokoll
+    a2 = PixooAttrappe()
+    k2 = kern_mit(unter(tmp_path, "b"), {**PIX, "bildschirm_methode": "schwarz"}, pixoo=a2)
+    r(k2.takt(hm(7, 5)))
+    assert not a2.protokoll
+
+
+def test_pixoo_schlaf_aus_und_nachts_dunkel(tmp_path):
+    a = PixooAttrappe()
+    k = kern_mit(tmp_path, {**PIX, "schlaf_ab": "01:00", "spaetestens_wach": "06:00"}, pixoo=a)
+    r(k.takt(hm(3, 0)))                                   # Schlaf: aus, kein Bild
+    assert ("an", False) in a.protokoll and ("bild", 12288) not in a.protokoll
+    k.geweckt_am = hm(3, 1)
+    r(k.takt(hm(3, 1)))                                   # geweckt (D-18): an, Nachthelligkeit, Bild
+    assert ("an", True) in a.protokoll and ("helligkeit", 10) in a.protokoll and ("bild", 12288) in a.protokoll
+
+
+def test_pixoo_schlaf_wiederholt_aus_alle_5_min(tmp_path):
+    a = PixooAttrappe()
+    k = kern_mit(tmp_path, PIX, pixoo=a)
+    r(k.takt(hm(3, 0)))
+    r(k.takt(hm(3, 4, 59)))
+    assert a.protokoll == [("an", False)]
+    r(k.takt(hm(3, 5)))
+    assert a.protokoll == [("an", False), ("an", False)]
+
+
+def test_pixoo_summer_bei_warnung_start(tmp_path):
+    a = PixooAttrappe()
+    auf = route_gestartet(tmp_path, einst=PIX, pixoo=a)
+    r(auf.kern.takt(hm(11, 30)))
+    assert ("summer",) not in a.protokoll
+    r(auf.kern.takt(hm(11, 57)))
+    assert a.protokoll.count(("summer",)) == 1
+    k2 = auf.neustart()
+    r(k2.takt(hm(11, 58)))
+    assert a.protokoll.count(("summer",)) == 1  # nach Neustart nicht noch einmal (R15)
+    for name, einst in (("ohne_summer", {**PIX, "pixoo": {**PIX["pixoo"], "summer": False}}),
+                        ("ohne_bildschirm", {**PIX, "kanaele": {**STANDARD["kanaele"], "bildschirm": False}})):
+        b = PixooAttrappe()
+        auf = route_gestartet(unter(tmp_path, name), einst=einst, pixoo=b)
+        r(auf.kern.takt(hm(11, 57)))
+        assert len(auf.handys()) == 1 and ("summer",) not in b.protokoll, name
+
+
+def test_pixoo_ausfall_meldet_nach_30_min_aufs_handy(tmp_path):
+    a = PixooAttrappe(antwortet=False)
+    aus = ausgaenge.Attrappe()
+    k = kern_mit(tmp_path, PIX, pixoo=a, ausgaenge=aus)
+    for m in range(0, 37, 5):  # die Überwachung meldet erst nach mehr als 30 Min.
+        r(k.takt(hm(7, m)))
+    assert any(e[0] == "handy" and "Pixoo" in e[2] for e in aus.protokoll)
+
+
+def test_pixoo_ohne_adresse_weder_aufruf_noch_ausfall(tmp_path):
+    a = PixooAttrappe()
+    k = kern_mit(tmp_path, {**PIX, "pixoo": {**STANDARD["pixoo"]}}, pixoo=a)
+    for m in range(0, 37, 5):
+        r(k.takt(hm(7, m)))
+    assert not a.protokoll and "pixoo" not in k._ausfall_seit
+    assert {q["name"]: q["benoetigt"] for q in k.status(hm(7, 35))["quellen"]}["pixoo"] is False
+
+
+def test_uhr_wird_gestellt_erreicht_den_pixoo(tmp_path):
+    a = PixooAttrappe()
+    k = kern_mit(tmp_path, PIX, pixoo=a, uhr_gestellt=False)
+    r(k.takt(hm(7, 5)))
+    assert ("bild", 12288) in a.protokoll
+
+
+def test_status_zeigt_pixoo_quelle(tmp_path):
+    k = kern_mit(tmp_path, PIX, pixoo=PixooAttrappe())
+    r(k.takt(hm(7, 5)))
+    assert any(q["name"] == "pixoo" and q["titel"] == "Pixoo-Anzeige" and q["ok"] for q in k.status(hm(7, 5))["quellen"])
+
+
+def test_pixoo_fehler_im_zeichnen_stoppt_den_takt_nicht(tmp_path, caplog):
+    class Kaputt(PixooAttrappe):
+        async def zeige(self, *a):
+            raise RuntimeError("192.168.1.50 geheim")
+    k = kern_mit(tmp_path, PIX, pixoo=Kaputt())
+    r(k.takt(hm(7, 5)))
+    assert "RuntimeError" in caplog.text and "geheim" not in caplog.text
+    assert (tmp_path / "zustand.json").exists()

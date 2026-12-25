@@ -26,7 +26,7 @@ VERTRAG = Path(__file__).resolve().parent / "fixtures" / "vertrag"
 PASSWORT = "test-passwort-123"
 COOKIE = "test-sitzung-abc"
 ERLAUBTE_DATEIEN = {"/einstellungen", "/einstellungen.css", "/einstellungen.js", "/einstellungen.webmanifest"}
-SEITEN = ["anzeige", "linien", "wege", "warnungen", "fahrten", "favoriten", "schlaf", "kalender", "todos",
+SEITEN = ["anzeige", "pixoo", "linien", "wege", "warnungen", "fahrten", "favoriten", "schlaf", "kalender", "todos",
           "verbindungen", "status", "sicherung", "hilfe"]
 WERT_MAX = 4096  # wie einstellungen_api.WERT_MAX
 STATUS = {"quellen": [{"name": "Abfahrten", "ok": True, "letzter_erfolg": "2027-01-04T07:05:00+01:00"},
@@ -743,3 +743,43 @@ def test_status_zeigt_nie_null_text(seite, testseite):
         oeffne(seite, testseite, "status")
         seite.wait_for_selector("text=Abfahrten")
         assert "null" not in seite.locator('section[data-seite="status"]').inner_text(), extra
+
+
+# --- PX3: Pixoo-Anzeige --------------------------------------------------------------------------
+def test_pixoo_seite_speichert_ip_und_zeigt_fehler_am_feld(seite, testseite):
+    oeffne(seite, testseite, "pixoo")
+    seite.get_by_label("IP-Adresse des Pixoo").fill("192.168.1.50")
+    seite.get_by_role("button", name="Zeile hinzufügen").click()
+    seite.get_by_label("Ziel 1", exact=True).fill("Musterhausen")
+    seite.get_by_label("Kürzel 1", exact=True).fill("MUS")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    geholt = seite.evaluate("async () => (await (await fetch('/api/einstellungen')).json()).einstellungen.pixoo")
+    assert geholt["ip"] == "192.168.1.50" and geholt["kuerzel"] == {"Musterhausen": "MUS"}
+    assert seite.get_by_label("Kürzel 1", exact=True).input_value() == "MUS"
+
+    seite.get_by_label("IP-Adresse des Pixoo").fill("999.1.1.1")
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector('[data-feld="pixoo.ip"] .fehler:has-text("IP-Adresse")')
+    assert testseite.einstellungen["pixoo"]["ip"] == "192.168.1.50"
+    assert seite.js_fehler == [] or all("400" in f for f in seite.js_fehler)
+
+
+def test_pixoo_token_ist_ein_geheimnisfeld(seite, testseite):
+    oeffne(seite, testseite, "pixoo")
+    seite.locator('input[data-geheimnis="pixoo_token"]').fill("12345")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/geheimnis/pixoo_token") == [{"wert": "12345"}]
+    assert posts(testseite, "/api/einstellungen") == []
+    assert seite.locator('[data-geheimnis-status="pixoo_token"]').inner_text() == "gesetzt"
+
+
+@pytest.mark.parametrize("ok, marke", [(True, "Gerade nicht benötigt"), (False, "Gestört")])
+def test_status_nicht_benoetigte_quelle(seite, testseite, ok, marke):
+    testseite.status_extra = {"quellen": [{"name": "pixoo", "titel": "Pixoo-Anzeige", "ok": ok,
+                                           "benoetigt": False, "letzter_erfolg": None}]}
+    oeffne(seite, testseite, "status")
+    zeile = seite.locator('section[data-seite="status"] li:has-text("Pixoo-Anzeige")')
+    zeile.wait_for()
+    assert zeile.locator(".ok-aus").inner_text() == marke

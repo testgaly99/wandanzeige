@@ -41,6 +41,7 @@ FESTE = [{"name": "Werktag", "wochentage": [0, 1, 2, 3, 4], "zeit": "07:27", "an
           "ziel": ziel("Musterhausen Sued", "s")}]
 EINST = {"heimat": HEIM, "openboards_station": "8000000", "fussweg_min": 8, "repo_url": "https://example.invalid/repo",
          "todoist_projekt": "Aufgaben", "feste_fahrten": FESTE,
+         "bildschirm_methode": "wlr-randr",
          "voice_monkey_geraete": {"lampen": "g-lampen", "ansage": "g-ansage"}}
 GEHEIM = {"db_client_id": "test-id", "db_api_key": "test-key", "ntfy_thema": "test-thema",
           "voice_monkey_token": "test-token-123", "todoist_token": "test-todoist",

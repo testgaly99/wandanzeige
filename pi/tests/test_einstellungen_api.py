@@ -9,8 +9,9 @@ from aiohttp import DummyCookieJar, web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from conftest import FakeKern, FakeUhr
-from wandanzeige import einstellungen
+from wandanzeige import ausgaenge, einstellungen
 from wandanzeige.einstellungen_api import EinmalCode, ist_heimnetz, passwort_hash, qr_svg, routen, sitzungspruefer
+from wandanzeige.kern import Kern, echte_quellen
 from wandanzeige.modelle import BERLIN, Ort
 from wandanzeige.quellen import QuelleFehler
 
@@ -724,4 +725,19 @@ def test_sitzungspruefer_ohne_brauchbare_datei_ist_immer_falsch(u):
             assert ok(_anfrage(sitzung)) is False, inhalt
         pfad.unlink()
         assert ok(_anfrage(sitzung)) is False
+    u.lauf(t)
+
+
+# --- PX3: Pixoo-Anzeige auf der Status-Seite ---
+@pytest.mark.parametrize("methode, ip, benoetigt", [("pixoo", "192.168.1.50", True), ("pixoo", "", False),
+                                                    ("schwarz", "192.168.1.50", False)])
+def test_status_zeigt_pixoo_anzeige(tmp_path, methode, ip, benoetigt):
+    einstellungen.speichere(tmp_path / "einstellungen.json",
+                            {"bildschirm_methode": methode, "pixoo": {**einstellungen.STANDARD["pixoo"], "ip": ip}})
+    u = Umgebung(tmp_path, Kern.laden(tmp_path, echte_quellen(), ausgaenge.Attrappe(), True))
+
+    async def t(c):
+        status, inhalt, _ = await c.get("/api/status", sitzung=await c.mit_passwort())
+        q = {x["name"]: x for x in inhalt["quellen"]}["pixoo"]
+        assert status == 200 and (q["titel"], q["benoetigt"]) == ("Pixoo-Anzeige", benoetigt)
     u.lauf(t)

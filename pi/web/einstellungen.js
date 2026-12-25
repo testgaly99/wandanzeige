@@ -331,11 +331,68 @@ function seiteVerbindungen(z) {
   };
 }
 
+const METHODEN = [["pixoo", "Pixoo-64"], ["wlr-randr", "Display per wlr-randr"], ["bl_power", "Display per bl_power"], ["schwarz", "Nur schwarz"]];
+
+function seitePixoo(z) {
+  const p = z.einstellungen.pixoo;
+  const methode = h("select", {}, METHODEN.map(([v, t]) => h("option", { value: v, text: t, selected: v === z.einstellungen.bildschirm_methode })));
+  const text = wert => h("input", { type: "text", value: wert, autocomplete: "off" });
+  const zahl = wert => h("input", { type: "number", inputMode: "numeric", autocomplete: "off", value: String(wert) });
+  const ip = text(p.ip), port = zahl(p.port), pfad = text(p.pfad);
+  const tag = zahl(p.helligkeit_tag), nacht = zahl(p.helligkeit_nacht);
+  const summer = schalter("Piepton bei der Warnung", p.summer);
+  const zeilen = Object.entries(p.kuerzel);
+  const liste = h("div");
+  function zeichne() {
+    liste.replaceChildren(...zeilen.map((zeile, i) => {
+      const spalte = (j, name) => {
+        const e = h("input", { type: "text", id: neueId("kz"), value: zeile[j], autocomplete: "off", on: { input: () => { zeile[j] = e.value; } } });
+        return h("div", { className: "feld" }, h("label", { for: e.id, text: `${name} ${i + 1}` }), e);
+      };
+      return h("div", { className: "karte" }, spalte(0, "Ziel"), spalte(1, "Kürzel"),
+        h("button", { type: "button", text: "Entfernen", "aria-label": `Kürzel-Zeile ${i + 1} entfernen`, on: { click: () => { zeilen.splice(i, 1); zeichne(); } } }));
+    }));
+  }
+  zeichne();
+  return {
+    knoten: h("div", {},
+      feld("bildschirm_methode", "Welche Anzeige hängt an der Wandanzeige?", methode),
+      feld("pixoo.ip", "IP-Adresse des Pixoo", ip, "IP-Adresse aus der Divoom-App, Gerät → Einstellungen; im Router am besten fest vergeben"),
+      h("p", { text: "Hardware 90/92: Port 80, Pfad /post, Token nötig · Hardware 96: Port 9000, Pfad /divoom_api, kein Token" }),
+      feld("pixoo.port", "Port", port),
+      feld("pixoo.pfad", "Pfad", pfad),
+      geheimFeld("pixoo_token", "Token des Pixoo", z),
+      feld("pixoo.helligkeit_tag", "Helligkeit am Tag (0 bis 100)", tag),
+      feld("pixoo.helligkeit_nacht", "Helligkeit nachts (0 bis 100)", nacht),
+      h("div", { className: "feld", "data-feld": "pixoo.summer" }, summer.knoten, h("div", { className: "fehler", role: "alert" })),
+      h("div", { className: "feld", "data-feld": "pixoo.kuerzel" },
+        h("p", { text: "Kürzel für Ziele, höchstens 3 Buchstaben oder Ziffern. Ohne Eintrag zeigt der Pixoo die ersten 3 Zeichen des Ziels." }),
+        liste,
+        h("button", { type: "button", text: "Zeile hinzufügen", on: { click: () => { zeilen.push(["", ""]); zeichne(); } } }),
+        h("div", { className: "fehler", role: "alert" }))),
+    werte: () => {
+      const voll = zeilen.map(([ziel, k]) => [ziel.trim(), k.trim()]).filter(([ziel, k]) => ziel || k);
+      if (voll.some(([ziel, k]) => !ziel || !k)) throw { key: "pixoo.kuerzel", text: "Bitte fülle in jeder Zeile Ziel und Kürzel aus." };
+      if (new Set(voll.map(([ziel]) => ziel)).size < voll.length) throw { key: "pixoo.kuerzel", text: "Jedes Ziel darf nur einmal vorkommen." };
+      return {
+        bildschirm_methode: methode.value,
+        pixoo: {
+          ip: ip.value.trim(), port: zahlOderNull(port.value), pfad: pfad.value.trim(),
+          helligkeit_tag: zahlOderNull(tag.value), helligkeit_nacht: zahlOderNull(nacht.value),
+          summer: summer.eingabe.checked, kuerzel: Object.fromEntries(voll),
+        },
+      };
+    },
+  };
+}
+
 // Status und Sicherung: nur Anzeige, laden beim Öffnen
 const KONTINGENT_NAMEN = { transitous: "Verbindungssuche", voice_monkey: "Lampen und Ansage", ntfy: "Handy-Meldungen" };
 
-function statusZeile(ok, text) {
-  return h("li", { "data-ok": String(ok) }, h("span", { className: "ok-aus", text: ok ? "In Ordnung" : "Gestört" }), " – ", text);
+function statusZeile(ok, text, ruht) {
+  // ruht: weder grün noch rot (data-ok ohne Farbregel); ein Ausfall bleibt trotzdem „Gestört“
+  const marke = ok && ruht ? "Gerade nicht benötigt" : ok ? "In Ordnung" : "Gestört";
+  return h("li", { "data-ok": ok && ruht ? "ruht" : String(ok) }, h("span", { className: "ok-aus", text: marke }), " – ", text);
 }
 
 async function fuelleStatus(box, teil) {
@@ -356,7 +413,7 @@ async function fuelleStatus(box, teil) {
       pause.keine_fahrt_am && `Pause: keine Fahrt am ${datum(pause.keine_fahrt_am)}`]
       .filter(Boolean).map(t => h("p", { "data-pause": "", text: t })), // replaceChildren würde null als Text „null“ einsetzen
     h("h3", { text: "Datenquellen" }),
-    h("ul", { className: "treffer" }, s.quellen.map(q => statusZeile(q.ok, `${q.name}, letzter Erfolg: ${zeitText(q.letzter_erfolg)}`))),
+    h("ul", { className: "treffer" }, s.quellen.map(q => statusZeile(q.ok, `${q.titel || q.name}, letzter Erfolg: ${zeitText(q.letzter_erfolg)}`, q.benoetigt === false))),
     h("h3", { text: "Kontingente" }),
     h("p", { text: "So viel hast du in diesem Zeitraum schon von den Gratis-Diensten genutzt." }),
     h("ul", { className: "treffer" }, s.kontingente.map(k => statusZeile(k.stand < k.stopp_bei,
@@ -384,7 +441,7 @@ function seiteHilfe() {
 }
 
 const SEITEN = [
-  ["anzeige", "Anzeige und Widgets", seiteAnzeige], ["linien", "Linien", seiteLinien], ["wege", "Wege", seiteWege],
+  ["anzeige", "Anzeige und Widgets", seiteAnzeige], ["pixoo", "Pixoo-Anzeige", seitePixoo], ["linien", "Linien", seiteLinien], ["wege", "Wege", seiteWege],
   ["warnungen", "Warnungen", seiteWarnungen], ["fahrten", "Feste Fahrten", seiteFahrten], ["favoriten", "Favoriten", seiteFavoriten],
   ["schlaf", "Schlaf", seiteSchlaf], ["kalender", "Kalender", seiteKalender], ["todos", "To-dos", seiteTodos],
   ["verbindungen", "Verbindungen", seiteVerbindungen], ["status", "Status", () => seiteStatus("status")], ["sicherung", "Sicherung", () => seiteStatus("sicherung")],

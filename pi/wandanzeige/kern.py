@@ -22,6 +22,8 @@ from . import ansicht as ans
 from . import einstellungen as ein
 from .einstellungen_api import EinmalCode, qr_svg
 from .kontingente import Kontingent, standard_kontingente
+from .pixoo import HERZSCHLAG, PixooAttrappe, adresse_aus
+from .pixoo_bild import rendere
 from .modelle import (BERLIN, UTC, Abfahrt, Abschnitt, Ansicht, KontingentErschoepft, Ort, Status,
                       Verbindung, losgehzeit, status_aus, status_text, zu_berlin)
 from .quellen import QuelleFehler
@@ -39,9 +41,9 @@ QUELLE_TEXT = "Verbindungsdaten: Transitous – transitous.org/sources"
 HINWEIS_GEHEIMNISSE = "Die Datei mit Passwort und Zugangsdaten ist beschädigt. Bitte neu einrichten."
 HINWEIS_TRANSITOUS = ("Transitous: Tageslimit fast erreicht, keine neuen Verbindungsabfragen bis Mitternacht. "
                       "Bildschirm und Handy laufen weiter.")
-QUELLEN_NAMEN = ("openboards", "transitous", "verbindungen", "kalender", "todos")
+QUELLEN_NAMEN = ("openboards", "transitous", "verbindungen", "kalender", "todos", "pixoo")
 TITEL = {"openboards": "Abfahrten (OpenBoards)", "transitous": "Abfahrten (Transitous)",
-         "verbindungen": "Verbindungen", "kalender": "Kalender", "todos": "Aufgaben"}
+         "verbindungen": "Verbindungen", "kalender": "Kalender", "todos": "Aufgaben", "pixoo": "Pixoo-Anzeige"}
 WOCHENTAGE = ("Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag")
 MONATE = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September",
           "Oktober", "November", "Dezember")
@@ -141,7 +143,7 @@ def _filter_norm(f) -> Optional[str]:
 
 class Kern:
     def __init__(self, einstellungen, geheimnisse, zustand_pfad, quellen, ausgaenge, uhr_gestellt, *,
-                 sitzung=None, einstellungen_url=None, geheimnisse_defekt=False):
+                 sitzung=None, einstellungen_url=None, geheimnisse_defekt=False, pixoo=None):
         self.einstellungen = einstellungen
         self.geheimnisse = self._bereinige(geheimnisse)
         self.geheimnisse_defekt = geheimnisse_defekt
@@ -150,6 +152,7 @@ class Kern:
         self.geheimnisse_pfad = self.zustand_pfad.parent / "geheimnisse.json"
         self.einstellungen_url = einstellungen_url
         self.q, self.aus, self.uhr_gestellt, self._sitzung = quellen, ausgaenge, uhr_gestellt, sitzung
+        self.pixoo = pixoo or PixooAttrappe()
         self.einmal_code = EinmalCode()
         # dauerhaft (zustand.json)
         self.fahrten: list[UeberwachteFahrt] = []
@@ -173,7 +176,7 @@ class Kern:
         self.todos = None
         self._letzter, self._erfolg, self._ausfall_seit = {}, {}, {}
         self._fahrt_letzte, self._fahrt_erfolg, self._orte, self._temp_h = {}, {}, {}, {}
-        self._bildschirm, self._bildschirm_versuch = None, None
+        self._bildschirm, self._bildschirm_versuch, self._bildschirm_am = None, None, None
         self.bruecke_verbunden, self.bruecke_seit, self._jetzt = False, None, None
         self._geschrieben = None
         self._lade_zustand()
@@ -306,7 +309,7 @@ class Kern:
         self._jetzt = jetzt
         schritte = (self._schlaf_pruefen, self._feste_laden, self._abrufe, self._fahrten_abfragen,
                     self._ueberwachen, self._qr_ohne_passwort) if self.uhr_gestellt else ()
-        for schritt in (*schritte, self._bildschirm_pflegen):
+        for schritt in (*schritte, self._bildschirm_pflegen, self._pixoo_zeichnen):
             try:
                 await schritt(jetzt)
             except Exception as x:  # der Takt darf nie sterben
@@ -666,23 +669,65 @@ class Kern:
         for k in ("lampen", "ansage"):
             if k in kan:
                 await self._monkey(k, jetzt)
+        e = self.einstellungen
+        if ev.art == "WARNUNG_START" and "bildschirm" in kan and e["bildschirm_methode"] == "pixoo" and e["pixoo"]["summer"]:
+            adresse, token = self._pixoo_ziel()
+            if adresse:
+                await self.pixoo.summer(self._sitz(), adresse, token)
+
+    def _pixoo_ziel(self) -> tuple[Optional[str], Optional[str]]:
+        return adresse_aus(self.einstellungen), self.geheimnisse.get("pixoo_token") or None
 
     async def _bildschirm_pflegen(self, jetzt):
         an = ans.bildschirm_an(self._ansicht(jetzt))
-        if an == self._bildschirm or (self._bildschirm_versuch and _u(jetzt) - _u(self._bildschirm_versuch) < timedelta(seconds=60)):
+        methode = self.einstellungen["bildschirm_methode"]
+        if self._bildschirm_versuch and _u(jetzt) - _u(self._bildschirm_versuch) < timedelta(seconds=60):
             return
-        if await self.aus.schalte_bildschirm(an, self.einstellungen["bildschirm_methode"]):
-            self._bildschirm, self._bildschirm_versuch = an, None
+        # ein stromlos gewesener Pixoo wacht eingeschaltet auf: „aus“ regelmäßig wiederholen
+        if an == self._bildschirm and (an or methode != "pixoo"
+                                       or timedelta(0) <= _u(jetzt) - _u(self._bildschirm_am) < HERZSCHLAG):
+            return
+        if methode == "pixoo":
+            adresse, token = self._pixoo_ziel()
+            ok = adresse is not None and await self.pixoo.schalte(self._sitz(), adresse, token, an)
+            if ok and not an:  # nachts wird nicht gezeichnet: nur so endet ein Ausfall vor dem Morgen
+                self._ok("pixoo", jetzt)
+        else:
+            ok = await self.aus.schalte_bildschirm(an, methode)
+        if ok:
+            self._bildschirm, self._bildschirm_versuch, self._bildschirm_am = an, None, jetzt
         else:
             self._bildschirm_versuch = jetzt  # nach einem Fehlschlag höchstens einmal je Minute
 
-    async def _ueberwachen(self, jetzt):
+    async def _pixoo_zeichnen(self, jetzt):
+        e = self.einstellungen
+        adresse, token = self._pixoo_ziel()
+        if e["bildschirm_methode"] != "pixoo" or adresse is None:
+            self._ausfall_seit.pop("pixoo", None)  # sonst meldete ein späteres Einschalten einen alten Ausfall
+            return
+        bild = rendere(self.anzeige_daten(jetzt), e["pixoo"]["kuerzel"])
+        if bild is None:  # Schlaf: das Gerät ist aus
+            return
+        if not await self.pixoo.zeige(self._sitz(), adresse, token, bild, jetzt):
+            self._ausfall_seit.setdefault("pixoo", jetzt)  # den Grund loggt `Pixoo` selbst
+            return
+        self._ok("pixoo", jetzt)
+        nacht = ans.ist_schlafenszeit(jetzt, e, None)
+        # nach `zeige` (R-PX-11): bei Herzschlag und Fehlschlag vergisst `Pixoo` die gemerkte Helligkeit
+        await self.pixoo.helligkeit(self._sitz(), adresse, token,
+                                    e["pixoo"]["helligkeit_nacht" if nacht else "helligkeit_tag"])
+
+    def _benoetigt(self, jetzt) -> dict[str, bool]:
         a = self._ansicht(jetzt)
         quellen = set(self.einstellungen["abfahrten_quellen"].values())
         zeigt = a in (Ansicht.ABFAHRTEN, Ansicht.WARNUNG)
-        benoetigt = {"openboards": zeigt and "openboards" in quellen, "transitous": zeigt and "transitous" in quellen,
-                     "verbindungen": bool(self.fahrten), "kalender": bool(self._kalender_urls()),
-                     "todos": bool(self.geheimnisse.get("todoist_token") and self.einstellungen["todoist_projekt"])}
+        return {"openboards": zeigt and "openboards" in quellen, "transitous": zeigt and "transitous" in quellen,
+                "verbindungen": bool(self.fahrten), "kalender": bool(self._kalender_urls()),
+                "todos": bool(self.geheimnisse.get("todoist_token") and self.einstellungen["todoist_projekt"]),
+                "pixoo": self.einstellungen["bildschirm_methode"] == "pixoo" and self._pixoo_ziel()[0] is not None}
+
+    async def _ueberwachen(self, jetzt):
+        benoetigt = self._benoetigt(jetzt)
         status = [{"name": n, "titel": TITEL[n], "ok": n not in self._ausfall_seit, "seit": self._ausfall_seit.get(n),
                    "benoetigt": benoetigt[n]} for n in QUELLEN_NAMEN]
         for m in pruefe(status, jetzt, self.gemeldet):
@@ -938,7 +983,8 @@ class Kern:
             sicherung = {"letzte": s.get("letzte"), "ok": bool(s.get("ok"))}
         except (OSError, ValueError, AttributeError):
             sicherung = {"letzte": None, "ok": False}
-        return {"quellen": [{"name": n, "ok": n not in self._ausfall_seit,
+        benoetigt = self._benoetigt(jetzt)
+        return {"quellen": [{"name": n, "titel": TITEL[n], "benoetigt": benoetigt[n], "ok": n not in self._ausfall_seit,
                              "letzter_erfolg": _u(self._erfolg[n]).isoformat() if n in self._erfolg else None}
                             for n in QUELLEN_NAMEN],
                 "kontingente": [{"name": k.name, "stand": k.stand(jetzt), "grenze": k.grenze, "stopp_bei": k.stopp_bei}
