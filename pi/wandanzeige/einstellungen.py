@@ -20,7 +20,7 @@ STANDARD = {
     "fussweg_min": 5,
     "warnvorlauf_min": 20,
     "ansicht_abfahrten_min": 25,  # D-107: Abfahrten auf Zuruf bleiben so lange
-    "ansicht_route_min": 10,  # D-107: offene Route ohne neuen Befehl
+    "ansicht_route_min": 120,  # D-132: offene Route ohne neuen Befehl (D-107 hatte 10)
     "route_nach_abfahrt_min": 5,  # D-102: Route verschwindet so lange nach der Abfahrt von Plan A
     "schlaf_ab": "01:00",
     "spaetestens_wach": "10:00",

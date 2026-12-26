@@ -395,7 +395,7 @@ def test_speichern_schickt_nur_das_geaenderte(seite, testseite):
 
 @pytest.mark.parametrize("schluessel, beschriftung, start", [
     ("ansicht_abfahrten_min", "Abfahrten auf Zuruf sichtbar (Minuten)", 25),
-    ("ansicht_route_min", "Route ohne neuen Befehl sichtbar (Minuten)", 10),
+    ("ansicht_route_min", "Route ohne neuen Befehl sichtbar (Minuten)", 120),
     ("route_nach_abfahrt_min", "Route nach der Abfahrt noch sichtbar (Minuten)", 5)])
 def test_dauer_der_ansichten(seite, testseite, schluessel, beschriftung, start):  # D-102, D-107
     oeffne(seite, testseite, "wege")

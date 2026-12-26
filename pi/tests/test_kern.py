@@ -1142,7 +1142,7 @@ def test_abfahrten_laufen_nach_25_min_ab_neuer_befehl_setzt_die_uhr_neu(tmp_path
 
 
 def test_offene_route_laeuft_nach_10_min_ab_auch_nach_neustart(tmp_path):
-    a = mit_plan(tmp_path, itin("12:17"))
+    a = mit_plan(tmp_path, itin("12:17"), einst={"ansicht_route_min": 10})  # D-132: Startwert ist 120, hier 10
     r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
     r(a.kern.takt(hm(11, 39)))
     assert a.kern.route is not None
@@ -1155,7 +1155,7 @@ def test_offene_route_laeuft_nach_10_min_ab_auch_nach_neustart(tmp_path):
 
 
 def test_alte_zustandsdatei_ohne_stempel_zaehlt_ab_dem_start(tmp_path):
-    a = mit_plan(tmp_path, itin("12:17"), einst={"route_nach_abfahrt_min": 60})
+    a = mit_plan(tmp_path, itin("12:17"), einst={"route_nach_abfahrt_min": 60, "ansicht_route_min": 10})  # D-132
     r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
     z = json.loads(a.pfad.read_text(encoding="utf-8"))
     del z["route_seit"]
