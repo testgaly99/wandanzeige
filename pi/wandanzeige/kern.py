@@ -37,7 +37,7 @@ INTERVALL_S = {"abfahrten": 60, "kalender": 15 * 60, "todos": 5 * 60, "route": 5
 KALENDER_GRENZE_MIN, TODOS_GRENZE_MIN, WARNUNG_GRENZE_MIN = 30, 10, 6  # Startwerte (2x Takt, 5-Min.-Raster + Puffer)
 KALENDER_TAGE = 7
 ANZAHL = {"klein": 3, "mittel": 5, "gross": 8}
-QUELLE_TEXT = "Verbindungsdaten: Transitous – transitous.org/sources"
+QUELLE_TEXT = "Verbindungsdaten: Transitous – transitous.org/sources · Karten- und Ortsdaten © OpenStreetMap-Mitwirkende"  # Transitous-Auflage: auch OSM nennen
 HINWEIS_GEHEIMNISSE = "Die Datei mit Passwort und Zugangsdaten ist beschädigt. Bitte neu einrichten."
 HINWEIS_TRANSITOUS = ("Transitous: Tageslimit fast erreicht, keine neuen Verbindungsabfragen bis Mitternacht. "
                       "Bildschirm und Handy laufen weiter.")
