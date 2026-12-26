@@ -46,4 +46,6 @@ jobs:
         # ExecStart zeigt auf /usr/bin/python3 (im Container vorhanden), so melden sich nur echte Syntaxfehler; --user wegen %h und User-Dienst.
         run: |
           set -euo pipefail
+          # --user braucht ein Laufzeitverzeichnis; im Container gibt es keine Nutzersitzung (dritter Lauf 2026-12-26: "Failed to lookup RuntimeDirectory path")
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
           systemd-analyze --user verify einrichtung/wandanzeige.service einrichtung/wandanzeige-sicherung.service einrichtung/wandanzeige-sicherung.timer
