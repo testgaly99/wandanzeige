@@ -913,7 +913,8 @@ class Kern:
                             key=lambda t: (_u(t.beginn), t.titel))
                 daten = {"termine": [{"farbe": farben.get(t.kalender, "#888888"), "titel": t.titel,
                                       "tag": tag(t.beginn.astimezone(BERLIN).date()),
-                                      "zeit": None if t.ganztags else _hm(t.beginn)} for t in ts[:n]]}
+                                      "zeit": None if t.ganztags else _hm(t.beginn)} for t in ts[:n]],
+                         "legende": [{"name": k["name"], "farbe": k["farbe"]} for k in e["kalender"]]}  # D-110
             elif w["art"] == "todos":
                 daten = {"aufgaben": [{"titel": t.titel, "faellig": None if t.faellig is None else "überfällig"
                                        if t.faellig < heute else tag(t.faellig)}
@@ -941,9 +942,11 @@ class Kern:
         # sie gewollt noch bis zu einer Abfrage lang, obwohl die Fahrt wieder fährt (R3, warnungen.bewerte).
         keine_verbindung = "KEINE_VERBINDUNG" in f.gemeldet
         plan_b = any(k.startswith("PLAN_B:") for k in f.gemeldet) and not keine_verbindung
+        # grund (D-115): Startwert der Hauptsitzung (HA-K0), HA-K-kern verfeinert „anschluss“ aus den Marken
+        grund = None if not keine_verbindung else "ausfall" if any(a.ausfall for a in _fahrten(f.verbindung)) else "weg"
         return {"los_in_min": None if keine_verbindung else in_min(los),
                 "losgehen": None if keine_verbindung else _hm(los), "plan": self._plan(f.verbindung),
-                "plan_b_aktiv": plan_b, "keine_verbindung": keine_verbindung,
+                "plan_b_aktiv": plan_b, "keine_verbindung": keine_verbindung, "grund": grund,
                 "text": self.warntexte.get(f.id) or ("Keine Verbindung, bitte selbst prüfen." if keine_verbindung
                                                      else f"Geh um {_hm(los)} los."),
                 "danach": danach, "quelle": QUELLE_TEXT}

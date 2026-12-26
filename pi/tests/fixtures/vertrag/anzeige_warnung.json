@@ -33,6 +33,16 @@
             "tag": "morgen",
             "zeit": null
           }
+        ],
+        "legende": [
+          {
+            "name": "Kalender 1",
+            "farbe": "#4a90d9"
+          },
+          {
+            "name": "Kalender 2",
+            "farbe": "#d98a4a"
+          }
         ]
       }
     },
@@ -85,6 +95,7 @@
     },
     "plan_b_aktiv": false,
     "keine_verbindung": false,
+    "grund": null,
     "text": "Geh um 12:09 los, die S9 fährt um 12:17.",
     "danach": [],
     "quelle": "Verbindungsdaten: Transitous – transitous.org/sources"

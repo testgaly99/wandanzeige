@@ -19,6 +19,9 @@ STANDARD = {
     "abfahrten_quellen": {"zug": "openboards", "bus": "transitous"},
     "fussweg_min": 5,
     "warnvorlauf_min": 20,
+    "ansicht_abfahrten_min": 25,  # D-107: Abfahrten auf Zuruf bleiben so lange
+    "ansicht_route_min": 10,  # D-107: offene Route ohne neuen Befehl
+    "route_nach_abfahrt_min": 5,  # D-102: Route verschwindet so lange nach der Abfahrt von Plan A
     "schlaf_ab": "01:00",
     "spaetestens_wach": "10:00",
     "kanaele": {"bildschirm": True, "handy": True, "lampen": True, "ansage": True},
@@ -174,6 +177,9 @@ _PRUEFER = {
     "abfahrten_quellen": lambda p, w: _dict_mit(p, w, {"zug": _text, "bus": _text}),
     "fussweg_min": _zahl,
     "warnvorlauf_min": _zahl,
+    "ansicht_abfahrten_min": _zahl,
+    "ansicht_route_min": _zahl,
+    "route_nach_abfahrt_min": _zahl,
     "schlaf_ab": _zeit,
     "spaetestens_wach": _zeit,
     "kanaele": lambda p, w: _dict_mit(p, w, {k: _bool for k in ("bildschirm", "handy", "lampen", "ansage")}),

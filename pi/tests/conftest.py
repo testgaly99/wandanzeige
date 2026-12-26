@@ -239,8 +239,11 @@ def pruefe_anzeige_vertrag(daten: dict) -> None:
         assert w["art"] in ("uhr", "kalender", "todos"), f"widgets[{i}].art {w['art']!r}"
         assert w["groesse"] in _GROESSEN, f"widgets[{i}].groesse {w['groesse']!r}"
         if w["art"] == "kalender":
+            _gleich("kalender.daten", w["daten"], {"termine", "legende"})  # legende: D-110 (HA-Q11c), nur Browser
             for t in w["daten"]["termine"]:
                 _gleich("kalender.termin", t, {"farbe", "titel", "tag", "zeit"})
+            for t in w["daten"]["legende"]:
+                _gleich("kalender.legende", t, {"name", "farbe"})
         if w["art"] == "todos":
             for t in w["daten"]["aufgaben"]:
                 _gleich("todos.aufgabe", t, {"titel", "faellig"})
@@ -258,11 +261,15 @@ def pruefe_anzeige_vertrag(daten: dict) -> None:
             _plan("route.plan_b", r["plan_b"])
     if daten["warnung"] is not None:
         w = daten["warnung"]
-        _gleich("warnung", w, {"los_in_min", "losgehen", "plan", "plan_b_aktiv", "keine_verbindung", "text", "danach",
-                               "quelle"})
+        _gleich("warnung", w, {"los_in_min", "losgehen", "plan", "plan_b_aktiv", "keine_verbindung", "grund", "text",
+                               "danach", "quelle"})
         _plan("warnung.plan", w["plan"])
         kv = w["keine_verbindung"]
         assert isinstance(kv, bool), "warnung.keine_verbindung muss bool sein"
+        # grund (D-115, HA-Q21b): genau bei keine_verbindung gesetzt. "ausfall" = Fahrt fällt aus, "anschluss" = Umstieg
+        # nicht mehr erreichbar, "weg" = Fahrt nicht mehr angeboten oder nie Verbindungsdaten. Texte: Browser/Pixoo.
+        assert w["grund"] in (None, "ausfall", "anschluss", "weg"), f"warnung.grund {w['grund']!r}"
+        assert (w["grund"] is not None) == kv, "warnung.grund genau bei keine_verbindung"
         assert not (kv and w["plan_b_aktiv"]), "warnung: keine_verbindung und plan_b_aktiv schließen sich aus"
         assert (w["los_in_min"] is None) == (w["losgehen"] is None) == kv, \
             "warnung: los_in_min und losgehen sind genau bei keine_verbindung null"

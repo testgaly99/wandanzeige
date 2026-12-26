@@ -17,6 +17,9 @@
     },
     "fussweg_min": 5,
     "warnvorlauf_min": 20,
+    "ansicht_abfahrten_min": 25,
+    "ansicht_route_min": 10,
+    "route_nach_abfahrt_min": 5,
     "schlaf_ab": "01:00",
     "spaetestens_wach": "10:00",
     "kanaele": {

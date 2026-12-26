@@ -33,6 +33,16 @@
             "tag": "morgen",
             "zeit": null
           }
+        ],
+        "legende": [
+          {
+            "name": "Kalender 1",
+            "farbe": "#4a90d9"
+          },
+          {
+            "name": "Kalender 2",
+            "farbe": "#d98a4a"
+          }
         ]
       }
     },

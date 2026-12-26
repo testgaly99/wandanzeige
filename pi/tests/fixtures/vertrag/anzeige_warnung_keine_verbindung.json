@@ -33,6 +33,16 @@
             "tag": "morgen",
             "zeit": null
           }
+        ],
+        "legende": [
+          {
+            "name": "Kalender 1",
+            "farbe": "#4a90d9"
+          },
+          {
+            "name": "Kalender 2",
+            "farbe": "#d98a4a"
+          }
         ]
       }
     },
@@ -85,6 +95,7 @@
     },
     "plan_b_aktiv": false,
     "keine_verbindung": true,
+    "grund": "ausfall",
     "text": "Die S9 um 12:17 fällt aus. Es gibt gerade keine Ersatzverbindung.",
     "danach": [],
     "quelle": "Verbindungsdaten: Transitous – transitous.org/sources"
