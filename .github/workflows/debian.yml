@@ -27,6 +27,8 @@ jobs:
       - name: Auschecken (ohne fremde Action)
         run: |
           set -euo pipefail
+          # Der Arbeitsordner gehoert dem Runner-Nutzer, im Container laeuft root: sonst "dubious ownership" (erster Lauf 2026-12-26)
+          git config --global --add safe.directory "$PWD"
           git init -q .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth=1 origin "${GITHUB_REF}"
