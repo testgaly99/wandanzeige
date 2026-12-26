@@ -197,6 +197,7 @@ main > .leer { font-size: 3rem; margin-top: 2rem; }
 .danach li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .quelle { margin-top: auto; font-size: 1.5rem; color: var(--leise); }
+.quelle a { color: inherit; cursor: pointer; display: inline-block; padding: 12px 0; } /* Tippfläche am Handy (Review W1) */
 
 /* ---------- Auswahl, QR-Code, Einmal-Code, Uhr wird gestellt ---------- */
 .frage { font-size: 4.6rem; font-weight: 700; }
@@ -264,6 +265,9 @@ main > .leer { font-size: 3rem; margin-top: 2rem; }
 .liste .tag { font-size: max(2rem, .5em); margin-top: .4em; }
 .liste .tag:first-child { margin-top: 0; }
 .punkt { flex: none; width: .55em; height: .55em; border-radius: 50%; align-self: center; }
+.legende { flex: none; display: flex; flex-wrap: wrap; gap: .2em 1.2em; font-size: 2rem; color: var(--leise); }
+.legende li { display: flex; gap: .4em; min-width: 0; white-space: nowrap; }
+.legende .titel { overflow: hidden; text-overflow: ellipsis; }
 .wann { flex: none; width: 2.9em; color: var(--leise); }
 .haken { flex: none; width: .7em; height: .7em; border: .08em solid var(--leise); border-radius: 50%; align-self: center; }
 .faellig { flex: none; font-size: max(2rem, .7em); color: var(--leise); }

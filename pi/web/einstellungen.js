@@ -163,11 +163,18 @@ function seiteWege(z) {
   const e = z.einstellungen;
   const fuss = h("input", { type: "number", inputMode: "numeric", autocomplete: "off", value: String(e.fussweg_min) });
   const vor = h("input", { type: "number", inputMode: "numeric", autocomplete: "off", value: String(e.warnvorlauf_min) });
+  const dauern = [
+    ["ansicht_abfahrten_min", "Abfahrten auf Zuruf sichtbar (Minuten)", "So lange bleiben die Abfahrten nach deiner Frage stehen."],
+    ["ansicht_route_min", "Route ohne neuen Befehl sichtbar (Minuten)", "So lange bleibt eine Route stehen, wenn du nichts mehr dazu sagst."],
+    ["route_nach_abfahrt_min", "Route nach der Abfahrt noch sichtbar (Minuten)", "So viele Minuten nach der Abfahrt verschwindet die Route."],
+  ].map(([k, text, hinweis]) => [k, text, hinweis, h("input", { type: "number", inputMode: "numeric", autocomplete: "off", value: String(e[k]) })]);
   return {
     knoten: h("div", {},
       feld("fussweg_min", "Minuten zu Fuß bis zum Bahnsteig", fuss, "So früh vor der Abfahrt musst du losgehen."),
-      feld("warnvorlauf_min", "Wie viele Minuten vorher warnen?", vor, "Die Warnung kommt, wenn der Zug live so viele Minuten entfernt ist.")),
-    werte: () => ({ fussweg_min: zahlOderNull(fuss.value), warnvorlauf_min: zahlOderNull(vor.value) }),
+      feld("warnvorlauf_min", "Wie viele Minuten vorher warnen?", vor, "Die Warnung kommt, wenn der Zug live so viele Minuten entfernt ist."),
+      dauern.map(([k, text, hinweis, eingabe]) => feld(k, text, eingabe, hinweis))),
+    werte: () => ({ fussweg_min: zahlOderNull(fuss.value), warnvorlauf_min: zahlOderNull(vor.value),
+      ...Object.fromEntries(dauern.map(([k, , , eingabe]) => [k, zahlOderNull(eingabe.value)])) }),
   };
 }
 

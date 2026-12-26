@@ -82,7 +82,12 @@ const WIDGETS = {
       liste.append(mit(el('li', 'eintrag'), punkt, el('span', 'wann', t.zeit || ''), el('span', 'titel', t.titel)));
     }
     if (!liste.children.length) liste.append(el('li', 'leer', 'Keine Termine'));
-    return [liste];
+    if (!daten.legende?.length) return [liste];
+    return [liste, mit(el('ul', 'legende'), ...daten.legende.map(k => {
+      const punkt = el('span', 'punkt');
+      punkt.style.background = k.farbe;
+      return mit(el('li'), punkt, el('span', 'titel', k.name || 'Kalender')); // W4: nie ein Punkt ohne Namen
+    }))];
   },
   todos(daten) {
     const liste = mit(el('ol', 'liste'), el('li', 'tag t', 'To-dos')); // Kopf wie beim Kalender, damit die Zeilen fluchten
@@ -136,6 +141,15 @@ function plan(name, p, klasse) {
   return mit(el('section', 'plan ' + klasse), kopf, mit(el('ol', 'liste'), ...p.abschnitte.map(abschnitt)));
 }
 
+// Quellenangabe antippbar (D-108)
+function quelle(text) {
+  const link = el('a', null, text);
+  link.href = 'https://transitous.org/sources/';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer'; // noreferrer: die Heimnetz-Adresse geht nicht an transitous.org (Review W6)
+  return mit(el('p', 'quelle'), link);
+}
+
 function route(m, d) {
   const r = d.route;
   if (!r) return;
@@ -143,7 +157,7 @@ function route(m, d) {
     r.ankunft_bis ? el('span', 'unter', 'an bis ' + r.ankunft_bis) : null, stand(d)));
   m.append(plan('Plan A', r.plan_a, 'plan-a'));
   if (r.plan_b) m.append(plan('Plan B', r.plan_b, 'plan-b'));
-  m.append(el('p', 'quelle', r.quelle));
+  m.append(quelle(r.quelle));
 }
 
 function warnung(m, d) {
@@ -152,13 +166,14 @@ function warnung(m, d) {
   m.classList.add('warnung');
   const kv = w.keine_verbindung; // Plan A geplatzt, kein Plan B: kein Countdown, nie „geh los“ (A4.4-R28)
   m.append(mit(el('header', 'kopf'), el('p', 'band ' + (w.plan_b_aktiv || kv ? 'bad' : 'warn'), w.text), stand(d)));
-  const los = kv ? 'Keine Verbindung' : w.los_in_min > 0 ? `Los in ${w.los_in_min} Min` : 'Jetzt los';
+  const problem = { ausfall: 'Fällt aus', anschluss: 'Anschluss weg' }[w.grund] || 'Keine Verbindung'; // D-115
+  const los = kv ? problem : w.los_in_min > 0 ? `Los in ${w.los_in_min} Min` : 'Jetzt los';
   m.append(mit(el('div', 'countdown'),
     el('p', 'gross', (w.plan_b_aktiv ? 'Plan B · ' : '') + los),
     el('p', 'tuer', kv ? 'Alternative selbst prüfen' : `um ${w.losgehen} aus der Tür`)));
   m.append(mit(el('ol', 'liste'), ...w.plan.abschnitte.map(abschnitt)));
   if (w.danach.length) m.append(mit(el('ul', 'danach'), ...w.danach.map(t => el('li', null, t))));
-  m.append(el('p', 'quelle', w.quelle));
+  m.append(quelle(w.quelle));
 }
 
 function auswahl(m, d) {

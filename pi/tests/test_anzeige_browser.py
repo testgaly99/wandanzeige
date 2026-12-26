@@ -229,11 +229,34 @@ def test_warnung_zeigt_plan_b(seite, testseite):
 def test_warnung_keine_verbindung_ohne_countdown(seite, testseite):  # A4.4-R25, R28
     zeige(seite, testseite, vertrag("warnung_keine_verbindung"))
     gross = seite.locator(".countdown .gross")
-    assert gross.is_visible() and gross.inner_text() == "Keine Verbindung"
+    assert gross.is_visible() and gross.inner_text() == "Fällt aus"  # Fixture: grund "ausfall" (D-115)
     assert seite.locator(".countdown .tuer").inner_text() == "Alternative selbst prüfen"
     haupt = seite.locator("main").inner_text()
     assert "aus der Tür" not in haupt and "Los in" not in haupt and "Jetzt los" not in haupt
     assert "bad" in seite.locator(".band").get_attribute("class").split()
+
+
+@pytest.mark.parametrize("grund, text", [("anschluss", "Anschluss weg"), ("weg", "Keine Verbindung"),
+                                         (None, "Keine Verbindung")])
+def test_warnung_text_je_grund(seite, testseite, grund, text):  # D-115
+    daten = vertrag("warnung_keine_verbindung")
+    daten["warnung"]["grund"] = grund
+    zeige(seite, testseite, daten)
+    assert seite.locator(".countdown .gross").inner_text() == text
+    assert seite.locator(".countdown .tuer").inner_text() == "Alternative selbst prüfen"
+
+
+def test_kalender_legende(seite, testseite):  # D-110
+    daten = vertrag("dashboard")
+    zeige(seite, testseite, daten)
+    eintraege = seite.locator(".w-kalender .legende li")
+    assert eintraege.count() == 2 and eintraege.first.is_visible() and eintraege.last.is_visible()
+    assert eintraege.all_inner_texts() == ["Kalender 1", "Kalender 2"]
+    farben_ = seite.locator(".legende .punkt").evaluate_all("l => l.map(e => getComputedStyle(e).backgroundColor)")
+    assert farben_ == ["rgb(74, 144, 217)", "rgb(217, 138, 74)"]
+    daten["widgets"][1]["daten"]["legende"] = []
+    zeige(seite, testseite, daten)
+    assert seite.locator(".legende").count() == 0
 
 
 def test_zweite_warnung_als_danach_zeile(seite, testseite):
@@ -292,6 +315,10 @@ def test_transitous_link_sichtbar(seite, testseite, name):
     quelle = seite.locator(".quelle")
     assert quelle.is_visible()
     assert "transitous.org/sources" in quelle.inner_text()
+    link = quelle.locator("a")  # D-108: antippbar; nur das Ziel prüfen, kein Abruf
+    assert link.inner_text() == quelle.inner_text()
+    assert link.get_attribute("href") == "https://transitous.org/sources/"
+    assert link.get_attribute("target") == "_blank" and link.get_attribute("rel") == "noopener noreferrer"
 
 
 _UEBERLAUF_JS = """sel => {

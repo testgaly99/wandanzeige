@@ -393,6 +393,20 @@ def test_speichern_schickt_nur_das_geaenderte(seite, testseite):
     assert seite.get_by_label("Minuten zu Fuß bis zum Bahnsteig").input_value() == "8"
 
 
+@pytest.mark.parametrize("schluessel, beschriftung, start", [
+    ("ansicht_abfahrten_min", "Abfahrten auf Zuruf sichtbar (Minuten)", 25),
+    ("ansicht_route_min", "Route ohne neuen Befehl sichtbar (Minuten)", 10),
+    ("route_nach_abfahrt_min", "Route nach der Abfahrt noch sichtbar (Minuten)", 5)])
+def test_dauer_der_ansichten(seite, testseite, schluessel, beschriftung, start):  # D-102, D-107
+    oeffne(seite, testseite, "wege")
+    feld = seite.get_by_label(beschriftung)
+    assert feld.input_value() == str(start)
+    feld.fill(str(start + 2))
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{schluessel: start + 2}]
+
+
 def test_nichts_geaendert_schickt_nichts(seite, testseite):
     oeffne(seite, testseite, "wege")
     seite.get_by_role("button", name="Speichern").click()
