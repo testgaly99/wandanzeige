@@ -58,8 +58,9 @@ class Pixoo:
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
             log.warning("Pixoo %s: Fehler %s", name, type(e).__name__)
             return None
-        if not isinstance(inhalt, dict) or inhalt.get("error_code") != 0:
-            code = inhalt.get("error_code") if isinstance(inhalt, dict) else None
+        # Hardware 90/92 antwortet mit error_code, Hardware 96 mit ReturnCode (P68 am Gerät 2026-12-26)
+        code = inhalt.get("error_code", inhalt.get("ReturnCode")) if isinstance(inhalt, dict) else None
+        if code != 0:
             if "DeviceToken is err" in str(inhalt):  # Wortlaut des Herstellers; die Antwort selbst nie loggen
                 log.warning("Pixoo %s: Token fehlt oder falsch", name)
             else:

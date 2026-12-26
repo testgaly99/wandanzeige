@@ -126,6 +126,13 @@ def test_error_code_ist_fehlschlag_und_naechstes_bild_geht_raus(fake_sitzung):
     assert [k["PicID"] for k in _bilder(fake_sitzung)] == [1, 2, 3]
 
 
+@pytest.mark.parametrize("code, erwartet", [(0, True), (1, False)])
+def test_returncode_hardware_96_zaehlt_wie_error_code(fake_sitzung, code, erwartet):  # P68 am Gerät 2026-12-26
+    fake_sitzung.antworte(ADR, json={"ReturnCode": code, "ReturnMessage": ""})
+    antwort = r(pixoo.Pixoo().befehl(fake_sitzung, ADR, None, {"Command": "Channel/GetAllConf"}))
+    assert (antwort is not None) is erwartet
+
+
 @pytest.mark.parametrize("antwort", [
     {"status": 500, "json": {"error_code": 0}},
     {"daten": b"kein json"},
