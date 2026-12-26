@@ -215,6 +215,31 @@ def _plan(was, plan):
         _status(f"{was}.abschnitte[{i}]", a["status"])
 
 
+_LAGEN = (None, "sonne", "heiter", "wolken", "regen", "gewitter", "schnee", "hagel", "nebel")
+
+
+def _zahl(was, wert, von, bis):
+    assert isinstance(wert, (int, float)) and not isinstance(wert, bool) and von <= wert <= bis, f"{was}: {wert!r}"
+
+
+def _himmel_und_wetter(daten):
+    # EB5: ab dann Pflicht
+    if "himmel" in daten:
+        h = daten["himmel"]
+        _gleich("himmel", h, {"hoehe", "vormittag", "mond", "finsternis"})
+        _zahl("himmel.hoehe", h["hoehe"], -90, 90)
+        assert isinstance(h["vormittag"], bool), "himmel.vormittag muss bool sein"
+        _zahl("himmel.mond", h["mond"], 0, 1)
+        if h["finsternis"] is not None:
+            _zahl("himmel.finsternis", h["finsternis"], 0, 1)
+    w = daten.get("wetter")
+    if w is not None:
+        _gleich("wetter", w, {"lage", "temp"})
+        assert w["lage"] in _LAGEN, f"wetter.lage {w['lage']!r}"
+        if w["temp"] is not None:
+            _zahl("wetter.temp", w["temp"], -90, 60)
+
+
 def pruefe_anzeige_vertrag(daten: dict) -> None:
     """Prüft ein V3-Anzeige-JSON; wirft AssertionError mit klarer Meldung.
 
@@ -226,7 +251,8 @@ def pruefe_anzeige_vertrag(daten: dict) -> None:
     warnung.keine_verbindung (A4.4-R25, R28): Plan A ist bekannt geplatzt (Ausfall, Anschluss weg, nicht mehr
     angeboten) und es gibt keinen Plan B; dann sind los_in_min und losgehen null."""
     from wandanzeige.modelle import Ansicht
-    _gleich("anzeige", daten, _V3_SCHLUESSEL)
+    _gleich("anzeige", set(daten) - {"himmel", "wetter"}, _V3_SCHLUESSEL)  # EB5: ab dann Pflicht
+    _himmel_und_wetter(daten)
     assert daten["ansicht"] in Ansicht.__members__, f"ansicht {daten['ansicht']!r} ist keine Ansicht"
     _gleich("uhr", daten["uhr"], {"zeit", "datum"})
     fr = daten["frische"]
@@ -248,9 +274,15 @@ def pruefe_anzeige_vertrag(daten: dict) -> None:
             for t in w["daten"]["aufgaben"]:
                 _gleich("todos.aufgabe", t, {"titel", "faellig"})
     if daten["abfahrten"] is not None:
-        _gleich("abfahrten", daten["abfahrten"], {"filter_text", "zeilen"})
+        _gleich("abfahrten", set(daten["abfahrten"]) - {"los"}, {"filter_text", "zeilen"})  # EB5: los ab dann Pflicht
+        los = daten["abfahrten"].get("los")
+        if los is not None:
+            _gleich("abfahrten.los", los, {"min", "prognose"})
+            assert type(los["min"]) is int and isinstance(los["prognose"], bool), f"abfahrten.los {los!r}"
         for i, z in enumerate(daten["abfahrten"]["zeilen"]):
-            _gleich(f"abfahrten.zeilen[{i}]", z, _ZEILE)
+            _gleich(f"abfahrten.zeilen[{i}]", set(z) - {"position"}, _ZEILE)  # EB5: position ab dann Pflicht
+            p = z.get("position")
+            assert p is None or type(p) is int and 0 <= p <= 4, f"abfahrten.zeilen[{i}].position {p!r}"
             _status(f"abfahrten.zeilen[{i}]", z["status"])
             assert z["art"] in ("zug", "bus"), f"abfahrten.zeilen[{i}].art"
     if daten["route"] is not None:

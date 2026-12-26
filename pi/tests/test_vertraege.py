@@ -51,6 +51,14 @@ def test_vertragspruefung_lehnt_fehler_ab(anzeige_vertrag, lade_fixture):
         (lambda d: d["abfahrten"]["zeilen"][0].pop("gleis"), "gleis"),
         (lambda d: d["widgets"][0].update(groesse="riesig"), "groesse"),
         (lambda d: d.update(extra=1), "extra"),
+        (lambda d: d["himmel"].update(hoehe=91), "hoehe"),
+        (lambda d: d["himmel"].update(mond=1.5), "mond"),
+        (lambda d: d["himmel"].update(vormittag=1), "vormittag"),
+        (lambda d: d["himmel"].pop("finsternis"), "finsternis"),
+        (lambda d: d["wetter"].update(lage="wind"), "lage"),
+        (lambda d: d["wetter"].update(temp="12"), "temp"),
+        (lambda d: d["abfahrten"]["los"].update(prognose=None), "los"),
+        (lambda d: d["abfahrten"]["zeilen"][0].update(position=5), "position"),
     ]:
         d = json.loads(json.dumps(gut))
         aendere(d)

@@ -10,6 +10,16 @@
     "text": null
   },
   "hinweis": null,
+  "himmel": {
+    "hoehe": 12.5,
+    "vormittag": true,
+    "mond": 0.59,
+    "finsternis": null
+  },
+  "wetter": {
+    "lage": "sonne",
+    "temp": 12
+  },
   "widgets": [
     {
       "art": "uhr",
@@ -65,6 +75,10 @@
   ],
   "abfahrten": {
     "filter_text": null,
+    "los": {
+      "min": 7,
+      "prognose": true
+    },
     "zeilen": [
       {
         "linie": "S9",
@@ -74,7 +88,8 @@
         "in_min": 7,
         "status": "PUENKTLICH",
         "status_text": "pünktlich",
-        "gleis": "1"
+        "gleis": "1",
+        "position": null
       },
       {
         "linie": "S9",
@@ -84,7 +99,8 @@
         "in_min": 15,
         "status": "VERSPAETET",
         "status_text": "+5",
-        "gleis": "2"
+        "gleis": "2",
+        "position": null
       },
       {
         "linie": "999",
@@ -94,7 +110,8 @@
         "in_min": 19,
         "status": "KEINE_PROGNOSE",
         "status_text": "keine Prognose",
-        "gleis": null
+        "gleis": null,
+        "position": null
       },
       {
         "linie": "999",
@@ -104,7 +121,8 @@
         "in_min": 35,
         "status": "AUSFALL",
         "status_text": "fällt aus",
-        "gleis": null
+        "gleis": null,
+        "position": null
       }
     ]
   },

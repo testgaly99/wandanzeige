@@ -97,14 +97,16 @@ class Bild:
         return bytes(self.px)
 
 
-# --- Lesen aus dem Anzeige-JSON: fehlend oder None wird leer ---------------------------------
+# --- Lesen aus dem Anzeige-JSON: fehlend, None oder falscher Typ wird leer ---------------------------------
 
 def _d(quelle, schluessel) -> dict:
-    return (quelle or {}).get(schluessel) or {}
+    wert = quelle.get(schluessel) if isinstance(quelle, dict) else None
+    return wert if isinstance(wert, dict) else {}
 
 
 def _l(quelle, schluessel) -> list:
-    return (quelle or {}).get(schluessel) or []
+    wert = quelle.get(schluessel) if isinstance(quelle, dict) else None
+    return wert if isinstance(wert, list) else []
 
 
 def _s(quelle, schluessel) -> str:
@@ -382,6 +384,15 @@ def rendere(daten: dict, kuerzel_tabelle: dict[str, str]) -> bytes | None:
     b = Bild()
     _ANSICHTEN.get(ansicht, _dashboard)(b, daten, kuerzel_tabelle or {})
     return b.bytes()
+
+
+def rendere_folge(daten: dict, kuerzel_tabelle: dict[str, str]) -> list[bytes] | None:
+    """Alle Einzelbilder zur Ansicht: ABFAHRTEN bewegt (EB4), sonst eines; None bei SCHLAF."""
+    if daten.get("ansicht") == "ABFAHRTEN":
+        from .pixoo_abfahrten import zeichne  # erst hier: pixoo_abfahrten baut auf diesem Modul auf
+        return zeichne(daten)
+    bild = rendere(daten, kuerzel_tabelle)
+    return None if bild is None else [bild]
 
 
 def als_png(bild: bytes) -> bytes:
