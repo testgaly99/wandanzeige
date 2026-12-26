@@ -24,7 +24,7 @@ def _ok(sitzung):
 
 
 def _zeige(p, sitzung, bild=BILD, jetzt=JETZT, token=TOKEN):
-    return r(p.zeige(sitzung, ADR, token, bild, jetzt))
+    return r(p.zeige(sitzung, ADR, token, [bild], jetzt))
 
 
 def _befehle(sitzung):
@@ -42,7 +42,7 @@ def test_zeige_sendet_bild_base64_mit_token(fake_sitzung):
     k = a["body"]
     assert a["methode"] == "POST" and a["url"] == ADR and k["Command"] == "Draw/SendHttpGif"
     assert k["DeviceToken"] == 123456 and k["PicWidth"] == 64 and k["PicNum"] == 1 and k["PicID"] == 1
-    assert k["PicOffset"] == 0 and k["PicSpeed"] == 1000
+    assert k["PicOffset"] == 0 and k["PicSpeed"] == 150
     assert base64.b64decode(k["PicData"]) == BILD
 
 
@@ -123,7 +123,8 @@ def test_error_code_ist_fehlschlag_und_naechstes_bild_geht_raus(fake_sitzung):
     _ok(fake_sitzung)
     # das alte Bild gilt nicht mehr als angezeigt
     assert _zeige(p, fake_sitzung) is True
-    assert [k["PicID"] for k in _bilder(fake_sitzung)] == [1, 2, 3]
+    assert [k["PicID"] for k in _bilder(fake_sitzung)] == [1, 2, 1]  # nach dem Fehlschlag mit Reset (EB5)
+    assert _befehle(fake_sitzung).count("Draw/ResetHttpGifId") == 2
 
 
 @pytest.mark.parametrize("code, erwartet", [(0, True), (1, False)])
@@ -259,14 +260,14 @@ def test_adresse_aus_ipv6_in_klammern():
 
 def test_attrappe_protokoll_und_fehlschlag():
     a = pixoo.PixooAttrappe()
-    assert r(a.zeige(None, ADR, None, bytes(12288), JETZT)) is True and a.protokoll == [("bild", 12288)]
+    assert r(a.zeige(None, ADR, None, [bytes(12288)], JETZT)) is True and a.protokoll == [("bild", 12288)]
     assert r(a.schalte(None, ADR, None, True)) is True
     assert r(a.helligkeit(None, ADR, None, 90)) is True
     assert r(a.summer(None, ADR, None)) is True
     assert r(a.erreichbar(None, ADR, None)) == {"error_code": 0}
     assert a.protokoll[1:] == [("an", True), ("helligkeit", 90), ("summer",), ("erreichbar",)]
     stumm = pixoo.PixooAttrappe(antwortet=False)
-    assert r(stumm.zeige(None, ADR, None, bytes(12288), JETZT)) is False
+    assert r(stumm.zeige(None, ADR, None, [bytes(12288)], JETZT)) is False
     assert r(stumm.schalte(None, ADR, None, True)) is False
     assert r(stumm.erreichbar(None, ADR, None)) is None
     assert stumm.protokoll == []
@@ -275,15 +276,15 @@ def test_attrappe_protokoll_und_fehlschlag():
 def test_attrappe_schreibt_vorschau_png(tmp_path):
     pytest.importorskip("wandanzeige.pixoo_bild")
     a = pixoo.PixooAttrappe(vorschau_pfad=tmp_path / "p.png")
-    assert r(a.zeige(None, ADR, None, bytes(12288), JETZT)) is True
+    assert r(a.zeige(None, ADR, None, [bytes(12288)], JETZT)) is True
     assert (tmp_path / "p.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 def test_attrappe_ohne_renderer_warnt_einmal_und_wirft_nie(tmp_path, monkeypatch, caplog):
     monkeypatch.setitem(sys.modules, "wandanzeige.pixoo_bild", None)  # Import schlägt fehl
     a = pixoo.PixooAttrappe(vorschau_pfad=tmp_path / "p.png")
-    assert r(a.zeige(None, ADR, None, bytes(12288), JETZT)) is True
-    assert r(a.zeige(None, ADR, None, bytes([1]) * 12288, JETZT)) is True
+    assert r(a.zeige(None, ADR, None, [bytes(12288)], JETZT)) is True
+    assert r(a.zeige(None, ADR, None, [bytes([1]) * 12288], JETZT)) is True
     assert not (tmp_path / "p.png").exists()
     assert len([x for x in caplog.records if x.levelno == logging.WARNING]) == 1
 
@@ -307,3 +308,61 @@ def test_herzschlag_und_fehlschlag_vergessen_helligkeit(fake_sitzung):
     assert _zeige(p, fake_sitzung, bild=bytes(12288)) is False
     _ok(fake_sitzung)
     assert helligkeit_gesendet()
+
+
+# --- EB5: Liste von Einzelbildern ----------------------------------------------------
+
+ACHT = [bytes([i]) * 12288 for i in range(8)]
+
+
+def test_acht_einzelbilder_offset_0_bis_7_gleiche_picid(fake_sitzung):
+    _ok(fake_sitzung)
+    assert r(pixoo.Pixoo().zeige(fake_sitzung, ADR, None, ACHT, JETZT)) is True
+    k = _bilder(fake_sitzung)
+    assert [x["PicOffset"] for x in k] == list(range(8))
+    assert {(x["PicNum"], x["PicID"], x["PicSpeed"], x["PicWidth"]) for x in k} == {(8, 1, 150, 64)}
+    assert [base64.b64decode(x["PicData"]) for x in k] == ACHT
+
+
+def test_dritter_fehlschlag_bricht_ab_und_naechstes_bild_beginnt_mit_reset(fake_sitzung):
+    _ok(fake_sitzung)
+    p, post = pixoo.Pixoo(), fake_sitzung.post
+
+    def wackelt(url, **kw):
+        fake_sitzung.antworte(ADR, json={"error_code": int(kw["json"].get("PicOffset") == 2)})
+        return post(url, **kw)
+
+    fake_sitzung.post = wackelt
+    assert r(p.zeige(fake_sitzung, ADR, None, ACHT, JETZT)) is False
+    assert [x["PicOffset"] for x in _bilder(fake_sitzung)] == [0, 1, 2]
+    fake_sitzung.post = post
+    _ok(fake_sitzung)
+    fake_sitzung.aufrufe.clear()
+    assert r(p.zeige(fake_sitzung, ADR, None, ACHT, JETZT)) is True  # nicht als „schon gezeigt“ gemerkt
+    assert _befehle(fake_sitzung) == ["Draw/ResetHttpGifId"] + ["Draw/SendHttpGif"] * 8
+
+
+def test_reset_zaehlt_einzelbilder_und_kommt_vor_dem_bild(fake_sitzung):
+    _ok(fake_sitzung)
+    p = pixoo.Pixoo()
+    for i in range(13):  # 12 * 8 = 96; das 13. Bild überschritte 100
+        assert r(p.zeige(fake_sitzung, ADR, None, [bytes([i, n]) * 6144 for n in range(8)], JETZT)) is True
+    befehle = _befehle(fake_sitzung)
+    assert befehle.count("Draw/ResetHttpGifId") == 2
+    assert befehle[-9] == "Draw/ResetHttpGifId" and _bilder(fake_sitzung)[-1]["PicID"] == 1
+
+
+def test_unveraenderte_folge_wird_nicht_erneut_gesendet(fake_sitzung):
+    _ok(fake_sitzung)
+    p = pixoo.Pixoo()
+    r(p.zeige(fake_sitzung, ADR, None, ACHT, JETZT))
+    r(p.zeige(fake_sitzung, ADR, None, list(ACHT), JETZT))
+    assert len(_bilder(fake_sitzung)) == 8
+
+
+def test_attrappe_je_einzelbild_ein_eintrag_vorschau_aus_dem_ersten(tmp_path):
+    from wandanzeige.pixoo_bild import als_png
+    a = pixoo.PixooAttrappe(vorschau_pfad=tmp_path / "p.png")
+    assert r(a.zeige(None, ADR, None, ACHT, JETZT)) is True
+    assert a.protokoll == [("bild", 12288)] * 8
+    assert (tmp_path / "p.png").read_bytes() == als_png(ACHT[0])

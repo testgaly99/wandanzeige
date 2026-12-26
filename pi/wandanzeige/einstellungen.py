@@ -15,6 +15,8 @@ from pathlib import Path
 STANDARD = {
     "heimat": None,
     "linien": [],
+    "ziele_ausblenden": [],  # D-138: nur auf dem Pixoo nicht zeigen
+    "wetter": True,
     "openboards_station": "",
     "abfahrten_quellen": {"zug": "openboards", "bus": "transitous"},
     "fussweg_min": 5,
@@ -83,9 +85,10 @@ def _ort(pfad, w):
         _fehler(pfad, "Ort mit name, lat, lon, stop_id erwartet")
     _text(pfad + ".name", w["name"])
     _text(pfad + ".stop_id", w["stop_id"])
-    for k in ("lat", "lon"):
-        if w[k] is not None and (isinstance(w[k], bool) or not isinstance(w[k], (int, float))):
-            _fehler(f"{pfad}.{k}", "Zahl oder leer erwartet")
+    for k, grenze in (("lat", 90), ("lon", 180)):  # auch inf und NaN fallen durch den Vergleich
+        if w[k] is not None and (isinstance(w[k], bool) or not isinstance(w[k], (int, float))
+                                 or not -grenze <= w[k] <= grenze):
+            _fehler(f"{pfad}.{k}", f"Zahl von -{grenze} bis {grenze} oder leer erwartet")
 
 
 def _dict_mit(pfad, w, pruefer):
@@ -173,6 +176,8 @@ def _pixoo(pfad, w):
 _PRUEFER = {
     "heimat": lambda p, w: w is None or _ort(p, w),
     "linien": lambda p, w: _liste(p, w, _text),
+    "ziele_ausblenden": lambda p, w: _liste(p, w, _text),
+    "wetter": _bool,
     "openboards_station": _text,
     "abfahrten_quellen": lambda p, w: _dict_mit(p, w, {"zug": _text, "bus": _text}),
     "fussweg_min": _zahl,

@@ -55,6 +55,7 @@ Der Marker `netz` (ruft echte Dienste ab) gehört nie in den Standardlauf. Die T
 - Transitous (MOTIS): Routen, Ortssuche und Abfahrten; eine Ist-Zeit gibt es nur bei echter Prognose. Verbindungsdaten: Transitous, Quellen unter https://transitous.org/sources/ (die Anzeige nennt das ebenfalls). Transitous nutzt OpenStreetMap-Daten: Karten- und Ortsdaten © OpenStreetMap-Mitwirkende, https://www.openstreetmap.org/copyright
 - Todoist: Aufgaben eines Projekts, nur lesen.
 - ICS-Kalender: Termine aus einer geheimen Kalenderadresse, nur lesen.
+- Wetter: Deutscher Wetterdienst über Bright Sky, vereinfacht dargestellt. Der Standort geht nur auf etwa 10 km gerundet hinaus; in den Einstellungen abschaltbar.
 
 Zugangsdaten stehen nie im Repo, sondern in `geheimnisse.json` im Datenordner des Pi.
 

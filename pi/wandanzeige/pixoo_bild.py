@@ -11,7 +11,6 @@ import zlib
 import qrcode
 
 BREITE = HOEHE = 64
-ZEILEN_ABFAHRTEN = 6
 
 WEISS = (255, 255, 255)
 GRAU = (110, 110, 110)
@@ -166,7 +165,14 @@ def _kopf(b, daten):
 
 
 def _veraltet(daten) -> bool:
-    return bool(_d(daten, "frische").get("veraltet"))
+    frische = daten.get("frische")
+    return not isinstance(frische, dict) or frische.get("veraltet") is not False  # im Zweifel nicht frisch
+
+
+def _kurz(text, breite=16) -> str:
+    """Passt der Hinweis nicht, steht die volle Meldung im Browser unter /anzeige."""
+    s = normalisiere(text)
+    return s if len(s) <= breite else "HINWEIS IM WEB"
 
 
 def _hinweis(b, daten, x=1, breite=16):
@@ -176,9 +182,7 @@ def _hinweis(b, daten, x=1, breite=16):
         if not text or len(text) > breite:  # neben dem Warnrahmen nur 15 Zeichen: nie mitten im Wort kappen
             text = "DATEN VERALTET"
     else:
-        text = normalisiere(_s(daten, "hinweis"))
-        if len(text) > breite:
-            text = "HINWEIS IM WEB"  # die volle Meldung steht im Browser unter /anzeige
+        text = _kurz(_s(daten, "hinweis"), breite)
     _zeile(b, 9, text, GRAU, x, breite)
 
 
@@ -202,25 +206,6 @@ def _linie(eintrag) -> tuple[str, tuple]:
 
 
 # --- Ansichten -------------------------------------------------------------------------------
-
-def _abfahrten(b, daten, tabelle):
-    _kopf(b, daten)
-    abfahrten = _d(daten, "abfahrten")
-    zeilen = _l(abfahrten, "zeilen")[:ZEILEN_ABFAHRTEN]
-    for n, z in enumerate(zeilen, 1):
-        status, farbe = _status(z, _veraltet(daten))
-        _fahrt(b, n, [_linie(z), (f"{kuerzel(_s(z, 'ziel'), tabelle)} {_hm(_s(z, 'zeit')):4} ", WEISS),
-                      (status, farbe)], farbe)
-    if zeilen:
-        b.linie_h(_y(len(zeilen) + 1) + 2, GRAU)
-    else:
-        _zeile(b, 2, "KEINE DATEN" if _veraltet(daten) else "KEINE ABFAHRTEN", GRAU)
-    filter_text = _s(abfahrten, "filter_text")
-    if len(normalisiere(filter_text)) > 16:  # D-106: ohne Verkehrswort
-        filter_text = re.sub(r"(?i)\b(bus|zug) ", "", filter_text)
-    _zeile(b, len(zeilen) + (2 if zeilen else 3), filter_text, GRAU)
-    _hinweis(b, daten)
-
 
 def _warnung(b, daten, tabelle):
     """Rahmen rot, Zeilen 15 Zeichen ab x=2; die Minuten sind 20 px hoch und liegen neben dem Zeilenraster."""
@@ -368,14 +353,14 @@ def _uhr_wird_gestellt(b, daten, tabelle):
 
 
 _ANSICHTEN = {
-    "DASHBOARD": _dashboard, "ABFAHRTEN": _abfahrten, "WARNUNG": _warnung, "ROUTE": _route, "AUSWAHL": _auswahl,
+    "DASHBOARD": _dashboard, "WARNUNG": _warnung, "ROUTE": _route, "AUSWAHL": _auswahl,
     "EINSTELLUNGEN_QR": _einstellungen_qr, "PASSWORT_CODE": _passwort_code,
     "UHR_WIRD_GESTELLT": _uhr_wird_gestellt,
 }
 
 
 def rendere(daten: dict, kuerzel_tabelle: dict[str, str]) -> bytes | None:
-    """Ein Bild zur Ansicht in `daten`; None bei SCHLAF (das Gerät ist dann aus)."""
+    """Ein Bild zur Ansicht in `daten`; None bei SCHLAF (das Gerät ist dann aus). ABFAHRTEN: `rendere_folge`."""
     ansicht = daten.get("ansicht")
     if ansicht == "SCHLAF":
         return None

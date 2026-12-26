@@ -16,7 +16,8 @@ from wandanzeige.modelle import UTC
 log = logging.getLogger(__name__)
 
 ZEITGRENZE_S = 3                      # Startwert
-RESET_NACH = 100                      # Bilder bis Draw/ResetHttpGifId
+RESET_NACH = 100                      # Einzelbilder bis Draw/ResetHttpGifId
+PIC_SPEED_MS = 150                    # Anzeigedauer je Einzelbild einer Bewegung
 HERZSCHLAG = timedelta(minutes=5)     # erneut senden, auch ohne Änderung
 
 
@@ -37,7 +38,7 @@ def _frisch(am: datetime | None, jetzt: datetime) -> bool:
 
 class Pixoo:
     def __init__(self) -> None:
-        self._letztes: bytes | None = None
+        self._letztes: list[bytes] | None = None
         self._gesendet_am: datetime | None = None
         self._pic_id = 0
         self._seit_reset = 0
@@ -74,23 +75,27 @@ class Pixoo:
         self._helligkeit = None  # vielleicht war das Gerät stromlos: Helligkeit neu senden
         return False
 
-    async def zeige(self, sitzung, adresse: str, token: str | None, bild: bytes, jetzt: datetime) -> bool:
+    async def zeige(self, sitzung, adresse: str, token: str | None, bilder: list[bytes], jetzt: datetime) -> bool:
+        """Ein Bild aus Einzelbildern (eines steht still, mehrere bewegen sich). Fehlt eines, gilt nichts als gezeigt."""
         if not _frisch(self._helligkeit_am, jetzt):  # auch wenn sich das Bild jede Minute ändert (R-PX-17)
             self._helligkeit, self._helligkeit_am = None, jetzt
-        if bild == self._letztes and _frisch(self._gesendet_am, jetzt):
+        if bilder == self._letztes and _frisch(self._gesendet_am, jetzt):
             return True
         self._letztes = None  # bis zum Erfolg ist unklar, was das Gerät zeigt
-        if self._pic_id == 0 or self._seit_reset >= RESET_NACH:
+        if self._pic_id == 0 or self._seit_reset + len(bilder) > RESET_NACH:
             if not await self._ok(sitzung, adresse, token, {"Command": "Draw/ResetHttpGifId"}):
                 return False
             self._pic_id = self._seit_reset = 0
         self._pic_id += 1
-        if not await self._ok(sitzung, adresse, token, {
-                "Command": "Draw/SendHttpGif", "PicNum": 1, "PicWidth": 64, "PicOffset": 0,
-                "PicID": self._pic_id, "PicSpeed": 1000, "PicData": base64.b64encode(bild).decode("ascii")}):
-            return False
-        self._letztes, self._gesendet_am = bild, jetzt
-        self._seit_reset += 1
+        for n, bild in enumerate(bilder):
+            if not await self._ok(sitzung, adresse, token, {
+                    "Command": "Draw/SendHttpGif", "PicNum": len(bilder), "PicWidth": 64, "PicOffset": n,
+                    "PicID": self._pic_id, "PicSpeed": PIC_SPEED_MS,
+                    "PicData": base64.b64encode(bild).decode("ascii")}):
+                self._pic_id = 0  # Reset vor dem nächsten Bild: sonst läuft ein halbes auf dem Gerät weiter
+                return False
+            self._seit_reset += 1
+        self._letztes, self._gesendet_am = list(bilder), jetzt
         return True
 
     async def schalte(self, sitzung, adresse: str, token: str | None, an: bool) -> bool:
@@ -133,7 +138,8 @@ class PixooAttrappe(Pixoo):
         if name == "Draw/SendHttpGif":
             bild = base64.b64decode(daten["PicData"])
             self.protokoll.append(("bild", len(bild)))
-            self._schreibe_vorschau(bild)
+            if daten["PicOffset"] == 0:
+                self._schreibe_vorschau(bild)
         elif name == "Channel/OnOffScreen":
             self.protokoll.append(("an", bool(daten["OnOff"])))
         elif name == "Channel/SetBrightness":

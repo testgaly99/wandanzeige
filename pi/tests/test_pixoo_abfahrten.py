@@ -328,15 +328,14 @@ def test_laeufer_laeuft_und_springt(daten):
 
 
 @pytest.mark.parametrize("hoehe, lage, mond, sterne", [
-    (0, "sonne", False, False), (-0.1, "sonne", True, False), (-7.9, "heiter", None, False),
-    (-8, "heiter", None, True), (-20, "wolken", False, False),
+    (0, "sonne", False, False), (-0.1, "sonne", True, False), (-7.9, "heiter", True, False),
+    (-8, "heiter", True, True), (-20, "wolken", False, False),
 ])
 def test_grenzen_mond_und_sterne(hoehe, lage, mond, sterne, daten):
     d = daten(wetter={"lage": lage, "temp": 12})
     d["himmel"]["hoehe"] = hoehe
     bild = pa.zeichne(d)[0]
-    if mond is not None:  # bei „heiter“ liegt die Wolke über dem Feld
-        assert ((245, 235, 170) in _farben(bild, 36, 46, 49, 59)) == mond
+    assert ((245, 235, 170) in _farben(bild, 36, 46, 49, 59)) == mond  # „heiter“ zeigt nachts den Mond ohne Wolke
     assert (_pixel(bild, 43, 36) in {(190, 200, 230), (90, 105, 165)}) == sterne
 
 

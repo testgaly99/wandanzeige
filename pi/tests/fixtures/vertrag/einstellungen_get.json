@@ -10,6 +10,8 @@
       "S9",
       "999"
     ],
+    "ziele_ausblenden": [],
+    "wetter": true,
     "openboards_station": "",
     "abfahrten_quellen": {
       "zug": "openboards",
@@ -115,5 +117,9 @@
     "db_api_key": "leer",
     "pi_schluessel": "gesetzt",
     "pixoo_token": "leer"
-  }
+  },
+  "ziele_gesehen": [
+    "Beispielstadt",
+    "Testdorf"
+  ]
 }

@@ -318,6 +318,11 @@ function seiteVerbindungen(z) {
   const station = h("input", { type: "text", value: e.openboards_station, autocomplete: "off" });
   const quelle = art => h("select", {}, QUELLEN.map(([v, t]) => h("option", { value: v, text: t, selected: v === e.abfahrten_quellen[art] })));
   const zug = quelle("zug"), bus = quelle("bus");
+  const wetter = schalter("Wetter anzeigen", e.wetter);
+  // gesehene Ziele und die schon ausgeblendeten, auch wenn sie gerade nicht fahren; Namen aus der Quelle nur als Text
+  const ziele = [...new Set([...z.ziele_gesehen, ...e.ziele_ausblenden])].sort()
+    .map(n => [n, schalter(n, e.ziele_ausblenden.includes(n))]);
+  const zieleTitel = neueId("ziele");
   return {
     knoten: h("div", {},
       h("div", { className: "feld", "data-feld": "heimat" },
@@ -328,12 +333,21 @@ function seiteVerbindungen(z) {
       feld("openboards_station", "Name der Station bei OpenBoards", station, "So heißt deine Station in den Zug-Abfahrten von OpenBoards."),
       feld("abfahrten_quellen.zug", "Quelle für Zug-Abfahrten", zug, "Woher die Zug-Abfahrten kommen. Normal: OpenBoards."),
       feld("abfahrten_quellen.bus", "Quelle für Bus-Abfahrten", bus, "Woher die Bus-Abfahrten kommen. Normal: Transitous."),
+      h("div", { className: "feld", "data-feld": "wetter" }, wetter.knoten,
+        h("div", { className: "hinweis", text: "Quelle ist der Deutsche Wetterdienst über Bright Sky. Dein Standort geht dafür nur auf etwa 10 km gerundet hinaus." }),
+        h("div", { className: "fehler", role: "alert" })),
+      h("div", { className: "feld", "data-feld": "ziele_ausblenden", role: "group", "aria-labelledby": zieleTitel },
+        h("h3", { id: zieleTitel, text: "Diese Ziele nicht anzeigen" }),
+        h("div", { className: "hinweis", text: "Gilt nur für den Pixoo. Neue Ziele erscheinen immer." }),
+        ziele.length ? ziele.map(([, s]) => s.knoten) : h("p", { text: "Hier stehen Ziele, sobald einmal Abfahrten angezeigt wurden." }),
+        h("div", { className: "fehler", role: "alert" })),
       geheimFeld("db_client_id", "Kennung für die Zug-Abfahrten (Client-ID)", z, "Die Client-ID ist wie ein Benutzername, den dir die Bahn für den Abruf der Zug-Abfahrten gibt. Du bekommst sie im DB API Marketplace (die Anmeldeseite der Bahn für Entwickler)."),
       geheimFeld("db_api_key", "Schlüssel für die Zug-Abfahrten (API-Key)", z, "Der API-Key ist wie ein Passwort zur Client-ID und kommt aus derselben Anmeldeseite der Bahn für Entwickler."),
       geheimFeld("pi_schluessel", "Schlüssel für die Alexa-Verbindung", z, "Der Pi-Schlüssel ist ein Geheimwort, mit dem sich deine Wandanzeige bei Alexa ausweist. Es muss im Cloudflare-Worker (ein kostenloser Vermittler im Internet zwischen Alexa und der Wandanzeige) genauso eingetragen sein.")),
     werte: () => ({
       heimat, openboards_station: station.value.trim(),
       abfahrten_quellen: { zug: zug.value, bus: bus.value },
+      wetter: wetter.eingabe.checked, ziele_ausblenden: ziele.filter(([, s]) => s.eingabe.checked).map(([n]) => n),
     }),
   };
 }

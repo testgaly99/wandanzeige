@@ -15,7 +15,7 @@ import pytest
 import wandanzeige.__main__ as haupt
 from conftest import FakeSitzung, FakeUhr
 from wandanzeige import ausgaenge, demo, einstellungen as ein, pixoo
-from wandanzeige.modelle import BERLIN, UTC, Ansicht, Status
+from wandanzeige.modelle import BERLIN, UTC, Abfahrt, Ansicht, Status
 from wandanzeige.kontingente import standard_kontingente
 from wandanzeige.quellen import kalender, openboards, todoist, transitous
 
@@ -684,3 +684,29 @@ def test_echter_betrieb_uebergibt_den_echten_pixoo(tmp_path, ohne_echte_ausgaeng
 
     r(haupt.betrieb(args, host="127.0.0.1", port=0, bei_bereit=bereit))
     assert gesehen["art"] is pixoo.Pixoo
+
+
+def test_eb5_demo_wetter_ohne_netz_und_pixoo_ohne_demo_zusatz(tmp_path):
+    demo.bereite_datenordner(tmp_path, START)
+    q = demo.DemoQuellen(FakeUhr(START).jetzt)
+    kern = demo.DemoKern.laden(tmp_path, q, ausgaenge.Attrappe(), True, sitzung=FakeSitzung())
+    r(kern.takt(START))
+    d = kern.anzeige_daten(START)
+    assert q.aufrufe["wetter"] == 1 and d["wetter"]["temp"] is not None and d["hinweis"].startswith("Demo")
+    assert kern.pixoo_daten(START)["hinweis"] is None
+    kern.geheimnisse_defekt = True  # ein echter Hinweis bleibt auch auf dem Pixoo
+    assert "beschädigt" in kern.pixoo_daten(START)["hinweis"] and "Demo" not in kern.pixoo_daten(START)["hinweis"]
+
+
+def test_eb5_demo_zusatz_zaehlt_nicht_als_belegte_dritte_zeile(tmp_path):
+    demo.bereite_datenordner(tmp_path, START)
+    kern = demo.DemoKern.laden(tmp_path, demo.DemoQuellen(FakeUhr(START).jetzt), ausgaenge.Attrappe(), True,
+                               sitzung=FakeSitzung())
+
+    def abfahrt(minuten, status):
+        t = START + timedelta(minutes=minuten)
+        return Abfahrt("S9", "Testdorf", "zug", t, t, status, "1", f"syn-{minuten}")
+    kern.ab_cache["openboards"] = ([abfahrt(1, Status.AUSFALL), abfahrt(2, Status.AUSFALL),
+                                    abfahrt(25, Status.PUENKTLICH)], START)
+    kern.abfahrten_offen = True
+    assert kern.pixoo_daten(START)["abfahrten"]["los"] == {"min": 20, "prognose": True}

@@ -55,6 +55,7 @@ class Probeseite:
     def reset(self):
         d = json.loads((VERTRAG / "einstellungen_get.json").read_text(encoding="utf-8"))
         self.einstellungen, self.geheimnisse = d["einstellungen"], d["geheimnisse"]
+        self.ziele_gesehen = d["ziele_gesehen"]
         self.aufrufe, self.setzen_verboten, self.code = [], False, "482913"
         self.ortssuche_fehler = False
         self.status_extra = {}
@@ -105,7 +106,8 @@ class Probeseite:
         if self.lesen_fehler:
             return _antwort(self.lesen_fehler, {"fehler": "Die Datei mit Passwort und Zugangsdaten ist beschädigt. "
                                                          "Bitte neu einrichten, Anleitung in der Hilfe."})
-        return web.json_response({"einstellungen": self.einstellungen, "geheimnisse": self.geheimnisse})
+        return web.json_response({"einstellungen": self.einstellungen, "geheimnisse": self.geheimnisse,
+                                  "ziele_gesehen": self.ziele_gesehen})
 
     async def _speichern(self, request):
         teil = await request.json()
@@ -469,7 +471,7 @@ def test_fehler_bei_umlaut_und_punkt_im_favoritennamen_steht_am_feld(seite, test
     oeffne(seite, testseite, "favoriten")
     seite.get_by_role("button", name="Arbeit entfernen").click()
     seite.get_by_role("button", name="Speichern").click()
-    seite.wait_for_selector('[data-feld="favoriten"] .fehler:has-text("Zahl oder leer erwartet")')
+    seite.wait_for_selector('[data-feld="favoriten"] .fehler:has-text("Zahl von -90 bis 90 oder leer erwartet")')
     assert seite.locator(".seitenfehler").inner_text() == ""
 
 
@@ -811,3 +813,35 @@ def test_status_nicht_benoetigte_quelle(seite, testseite, ok, marke):
     zeile = seite.locator('section[data-seite="status"] li:has-text("Pixoo-Anzeige")')
     zeile.wait_for()
     assert zeile.locator(".ok-aus").inner_text() == marke
+
+
+# --- EB5: Wetter und ausgeblendete Ziele -----------------------------------------------------
+def test_wetter_und_ziele_ankreuzen_speichern_neu_laden(seite, testseite):
+    oeffne(seite, testseite, "verbindungen")
+    wetter = seite.get_by_label("Wetter anzeigen")
+    assert wetter.is_checked() and seite.get_by_text("auf etwa 10 km gerundet").is_visible()
+    ziel = seite.get_by_label("Testdorf", exact=True)
+    assert not ziel.is_checked() and not seite.get_by_label("Beispielstadt", exact=True).is_checked()
+    wetter.uncheck()
+    ziel.check()
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"wetter": False, "ziele_ausblenden": ["Testdorf"]}]
+    testseite.ziele_gesehen = ["Beispielstadt"]  # das ausgeblendete Ziel wurde gerade nicht gesehen
+    seite.reload()
+    seite.wait_for_selector('section[data-seite="verbindungen"]')
+    assert not seite.get_by_label("Wetter anzeigen").is_checked()
+    assert seite.get_by_label("Testdorf", exact=True).is_checked()
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector("[role=status]:has-text('Nichts geändert')")
+
+
+def test_ziele_leer_und_nur_als_text(seite, testseite):
+    testseite.ziele_gesehen = []
+    oeffne(seite, testseite, "verbindungen")
+    assert seite.get_by_text("Hier stehen Ziele, sobald einmal Abfahrten angezeigt wurden.").is_visible()
+    testseite.ziele_gesehen = ["<img src=x onerror=alert(1)>"]
+    seite.reload()
+    seite.wait_for_selector('section[data-seite="verbindungen"]')
+    assert seite.get_by_label("<img src=x onerror=alert(1)>", exact=True).count() == 1
+    assert seite.locator("section img").count() == 0 and not seite.js_fehler

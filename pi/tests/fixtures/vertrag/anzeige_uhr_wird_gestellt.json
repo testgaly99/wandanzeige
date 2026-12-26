@@ -10,6 +10,8 @@
     "text": "Uhrzeit wird gestellt"
   },
   "hinweis": null,
+  "himmel": null,
+  "wetter": null,
   "widgets": [],
   "abfahrten": null,
   "route": null,

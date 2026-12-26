@@ -145,13 +145,14 @@ class _KernVertrag:
     def zeige_einstellungen_qr(self, jetzt): ...
     def neuer_einmal_code(self, jetzt): ...
     def geweckt(self, jetzt): ...
+    def ziele_gesehen(self): ...
 
 
 _STANDARD_RUECKGABE = {
     "ortssuche": [], "zeige_abfahrten": [], "frage_route": (None, None),
     "starte_route": False, "beende_route": False, "warne_fuer": False,
     "speichere_favorit": False, "starte_favorit": False, "neuer_einmal_code": "000000",
-    "anzeige_daten": {}, "status": {}, "speichere_einstellungen": {},
+    "anzeige_daten": {}, "status": {}, "speichere_einstellungen": {}, "ziele_gesehen": [],
 }
 
 
@@ -193,10 +194,10 @@ class FakeKern:
 
 # --- Vertragsprüfung V3 ---------------------------------------------------
 _V3_SCHLUESSEL = {"ansicht", "uhr", "frische", "hinweis", "widgets", "abfahrten",
-                  "route", "warnung", "auswahl", "qr", "code"}
+                  "route", "warnung", "auswahl", "qr", "code", "himmel", "wetter"}
 _GROESSEN = {"klein", "mittel", "gross"}
 _ABSCHNITT = {"art", "linie", "von", "nach", "ab", "an", "status", "status_text"}
-_ZEILE = {"linie", "ziel", "art", "zeit", "in_min", "status", "status_text", "gleis"}
+_ZEILE = {"linie", "ziel", "art", "zeit", "in_min", "status", "status_text", "gleis", "position"}
 
 
 def _gleich(was, hat, soll):
@@ -223,16 +224,17 @@ def _zahl(was, wert, von, bis):
 
 
 def _himmel_und_wetter(daten):
-    # EB5: ab dann Pflicht
-    if "himmel" in daten:
-        h = daten["himmel"]
+    h = daten["himmel"]
+    if daten["ansicht"] == "UHR_WIRD_GESTELLT":
+        assert h is None, "himmel ohne gestellte Uhr"
+    else:
         _gleich("himmel", h, {"hoehe", "vormittag", "mond", "finsternis"})
         _zahl("himmel.hoehe", h["hoehe"], -90, 90)
         assert isinstance(h["vormittag"], bool), "himmel.vormittag muss bool sein"
         _zahl("himmel.mond", h["mond"], 0, 1)
         if h["finsternis"] is not None:
             _zahl("himmel.finsternis", h["finsternis"], 0, 1)
-    w = daten.get("wetter")
+    w = daten["wetter"]
     if w is not None:
         _gleich("wetter", w, {"lage", "temp"})
         assert w["lage"] in _LAGEN, f"wetter.lage {w['lage']!r}"
@@ -251,7 +253,7 @@ def pruefe_anzeige_vertrag(daten: dict) -> None:
     warnung.keine_verbindung (A4.4-R25, R28): Plan A ist bekannt geplatzt (Ausfall, Anschluss weg, nicht mehr
     angeboten) und es gibt keinen Plan B; dann sind los_in_min und losgehen null."""
     from wandanzeige.modelle import Ansicht
-    _gleich("anzeige", set(daten) - {"himmel", "wetter"}, _V3_SCHLUESSEL)  # EB5: ab dann Pflicht
+    _gleich("anzeige", daten, _V3_SCHLUESSEL)
     _himmel_und_wetter(daten)
     assert daten["ansicht"] in Ansicht.__members__, f"ansicht {daten['ansicht']!r} ist keine Ansicht"
     _gleich("uhr", daten["uhr"], {"zeit", "datum"})
@@ -274,14 +276,14 @@ def pruefe_anzeige_vertrag(daten: dict) -> None:
             for t in w["daten"]["aufgaben"]:
                 _gleich("todos.aufgabe", t, {"titel", "faellig"})
     if daten["abfahrten"] is not None:
-        _gleich("abfahrten", set(daten["abfahrten"]) - {"los"}, {"filter_text", "zeilen"})  # EB5: los ab dann Pflicht
-        los = daten["abfahrten"].get("los")
+        _gleich("abfahrten", daten["abfahrten"], {"filter_text", "zeilen", "los"})
+        los = daten["abfahrten"]["los"]
         if los is not None:
             _gleich("abfahrten.los", los, {"min", "prognose"})
             assert type(los["min"]) is int and isinstance(los["prognose"], bool), f"abfahrten.los {los!r}"
         for i, z in enumerate(daten["abfahrten"]["zeilen"]):
-            _gleich(f"abfahrten.zeilen[{i}]", set(z) - {"position"}, _ZEILE)  # EB5: position ab dann Pflicht
-            p = z.get("position")
+            _gleich(f"abfahrten.zeilen[{i}]", z, _ZEILE)
+            p = z["position"]
             assert p is None or type(p) is int and 0 <= p <= 4, f"abfahrten.zeilen[{i}].position {p!r}"
             _status(f"abfahrten.zeilen[{i}]", z["status"])
             assert z["art"] in ("zug", "bus"), f"abfahrten.zeilen[{i}].art"

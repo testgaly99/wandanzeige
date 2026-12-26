@@ -91,7 +91,8 @@ def test_befehle_und_antwort(lade_fixture):
 
 def test_einstellungs_api_beispiel(lade_fixture):
     g = lade_fixture("vertrag/einstellungen_get.json")
-    assert set(g) == {"einstellungen", "geheimnisse"}
+    assert set(g) == {"einstellungen", "geheimnisse", "ziele_gesehen"}
+    assert g["ziele_gesehen"] == sorted(set(g["ziele_gesehen"]))
     assert e.pruefe(g["einstellungen"]) == g["einstellungen"]
     erlaubt = set(e.GEHEIMNISSE) - {"passwort_hash", "passwort_salz"}
     assert set(g["geheimnisse"]) <= erlaubt

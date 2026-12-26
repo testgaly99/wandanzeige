@@ -20,13 +20,16 @@ import aiohttp
 
 from . import ansicht as ans
 from . import einstellungen as ein
+from . import himmel
 from .einstellungen_api import EinmalCode, qr_svg
 from .kontingente import Kontingent, standard_kontingente
 from .pixoo import HERZSCHLAG, PixooAttrappe, adresse_aus
-from .pixoo_bild import rendere
+from .pixoo_abfahrten import sichtbare_zeilen
+from .pixoo_bild import rendere_folge
 from .modelle import (BERLIN, UTC, Abfahrt, Abschnitt, Ansicht, KontingentErschoepft, Ort, Status,
                       Verbindung, losgehzeit, status_aus, status_text, zu_berlin)
 from .quellen import QuelleFehler
+from .quellen.transitous import VERSION, user_agent
 from .ueberwachung import pruefe
 from .warnungen import (HINWEIS_VOICE_MONKEY, UeberwachteFahrt, _finde, _kaputt, _schluessel, bewerte,
                         feste_fahrten_heute, kanaele, naechste_abfrage)
@@ -37,6 +40,8 @@ INTERVALL_S = {"abfahrten": 60, "kalender": 15 * 60, "todos": 5 * 60, "route": 5
 KALENDER_GRENZE_MIN, TODOS_GRENZE_MIN, WARNUNG_GRENZE_MIN = 30, 10, 6  # Startwerte (2x Takt, 5-Min.-Raster + Puffer)
 KALENDER_TAGE = 7
 ANZAHL = {"klein": 3, "mittel": 5, "gross": 8}
+WETTER_ABSTAND, WETTER_NACH_FEHLER = timedelta(minutes=30), timedelta(minutes=10)  # ab dem letzten Versuch
+WETTER_GILT = timedelta(hours=2)  # danach lieber kein Wetter als altes
 QUELLE_TEXT = "Verbindungsdaten: Transitous – transitous.org/sources · Karten- und Ortsdaten © OpenStreetMap-Mitwirkende"  # Transitous-Auflage: auch OSM nennen
 HINWEIS_GEHEIMNISSE = "Die Datei mit Passwort und Zugangsdaten ist beschädigt. Bitte neu einrichten."
 HINWEIS_TRANSITOUS = ("Transitous: Tageslimit fast erreicht, keine neuen Verbindungsabfragen bis Mitternacht. "
@@ -86,8 +91,9 @@ def brauche_abruf(quelle: str, ansicht: Ansicht, letzter: Optional[datetime], je
 
 
 def echte_quellen():
-    from .quellen import kalender, openboards, todoist, transitous
-    return SimpleNamespace(openboards=openboards, transitous=transitous, kalender=kalender, todoist=todoist)
+    from .quellen import kalender, openboards, todoist, transitous, wetter
+    return SimpleNamespace(openboards=openboards, transitous=transitous, kalender=kalender, todoist=todoist,
+                           wetter=wetter)
 
 
 def _ort_dict(o: Ort) -> dict:
@@ -180,6 +186,8 @@ class Kern:
         self.kal: dict[str, tuple[list, datetime]] = {}
         self.kal_fehler: set[str] = set()
         self.todos = None
+        self._wetter, self._wetter_ort, self._wetter_ab = None, None, None  # Wert, Koordinaten, nächster Versuch
+        self._pixoo_bilder = (None, None)  # (Daten und Kürzel, Einzelbilder): gleiche Daten nicht neu malen
         self._letzter, self._erfolg, self._ausfall_seit = {}, {}, {}
         self._fahrt_letzte, self._fahrt_erfolg, self._orte, self._temp_h = {}, {}, {}, {}
         self._bildschirm, self._bildschirm_versuch, self._bildschirm_am = None, None, None
@@ -317,7 +325,8 @@ class Kern:
         self._jetzt = jetzt
         schritte = (self._schlaf_pruefen, self._ablaufen, self._feste_laden, self._abrufe, self._fahrten_abfragen,
                     self._ueberwachen, self._qr_ohne_passwort) if self.uhr_gestellt else ()
-        for schritt in (*schritte, self._bildschirm_pflegen, self._pixoo_zeichnen):
+        # das Wetter zuletzt: ein langsamer Dienst verzögert weder Warnung noch Bild
+        for schritt in (*schritte, self._bildschirm_pflegen, self._pixoo_zeichnen, self._hole_wetter):
             try:
                 await schritt(jetzt)
             except Exception as x:  # der Takt darf nie sterben
@@ -384,6 +393,30 @@ class Kern:
                 self._letzter[q] = jetzt
                 await hole(jetzt)
 
+    # --- Wetter --------------------------------------------------------------------
+    def _koordinaten(self) -> Optional[tuple]:
+        h = self.einstellungen["heimat"] or {}
+        ort = (h.get("lat"), h.get("lon"))
+        return None if None in ort else ort
+
+    async def _hole_wetter(self, jetzt):
+        """Ein Ausfall ist keine Störung (nicht in `_ausfall_seit`, Frische unberührt); geloggt wird nur der Typ."""
+        ort = self._koordinaten()
+        if not self.einstellungen["wetter"] or ort is None \
+                or self._ansicht(jetzt) in (Ansicht.SCHLAF, Ansicht.UHR_WIRD_GESTELLT):
+            return
+        if ort != self._wetter_ort:  # neue Heimat: das alte Wetter gilt nicht mehr
+            self._wetter, self._wetter_ort = None, ort
+        elif _u(jetzt) < self._wetter_ab:
+            return
+        self._wetter_ab = _u(jetzt) + WETTER_ABSTAND
+        try:
+            ua = user_agent(VERSION, self.einstellungen["repo_url"])
+            self._wetter = await self.q.wetter.hole_wetter(self._sitz(), *ort, ua)
+        except Exception as x:
+            self._wetter_ab = _u(jetzt) + WETTER_NACH_FEHLER
+            log.warning("Wetter: %s", type(x).__name__)
+
     # --- Abfahrten -----------------------------------------------------------------
     async def _abfahrten_von(self, q, jetzt) -> list[Abfahrt]:
         e, g = self.einstellungen, self.geheimnisse
@@ -423,6 +456,13 @@ class Kern:
         roh = [a for art in ("zug", "bus") for a in self.ab_cache.get(e["abfahrten_quellen"][art], ([], None))[0]
                if a.art == art and _u(a.ist or a.soll) >= _u(jetzt)]
         return sorted(self.q.openboards.filtere(roh, e["linien"], filter), key=lambda a: _u(a.ist or a.soll))
+
+    def ziele_gesehen(self) -> list[str]:
+        """Für die Einstellungsseite: Ziele aus dem Cache der gewählten Quellen und Linien, egal wie alt."""
+        e = self.einstellungen
+        roh = [a for art in ("zug", "bus") for a in self.ab_cache.get(e["abfahrten_quellen"][art], ([], None))[0]
+               if a.art == art]
+        return sorted({a.ziel for a in self.q.openboards.filtere(roh, e["linien"], None) if a.ziel})
 
     async def zeige_abfahrten(self, filter, jetzt) -> list[Abfahrt]:
         if self.uhr_gestellt:  # mit falscher Uhr keine Nachtmarke
@@ -747,10 +787,13 @@ class Kern:
         if e["bildschirm_methode"] != "pixoo" or adresse is None:
             self._ausfall_seit.pop("pixoo", None)  # sonst meldete ein späteres Einschalten einen alten Ausfall
             return
-        bild = rendere(self.anzeige_daten(jetzt), e["pixoo"]["kuerzel"])
-        if bild is None:  # Schlaf: das Gerät ist aus
+        quelle = (self.pixoo_daten(jetzt), e["pixoo"]["kuerzel"])
+        if quelle != self._pixoo_bilder[0]:
+            self._pixoo_bilder = (quelle, rendere_folge(*quelle))
+        bilder = self._pixoo_bilder[1]
+        if bilder is None:  # Schlaf: das Gerät ist aus
             return
-        if not await self.pixoo.zeige(self._sitz(), adresse, token, bild, jetzt):
+        if not await self.pixoo.zeige(self._sitz(), adresse, token, bilder, jetzt):
             if self.uhr_gestellt:  # mit falscher Uhr sähe der Ausfall später stundenlang aus
                 self._ausfall_seit.setdefault("pixoo", jetzt)  # den Grund loggt `Pixoo` selbst
             return
@@ -1008,14 +1051,56 @@ class Kern:
             live = a.ist or a.soll
             return {"linie": a.linie, "ziel": a.ziel, "art": a.art, "zeit": _hm(live),
                     "in_min": max(0, int((_u(live) - _u(_min(jetzt))).total_seconds() // 60)), "status": a.status.name,
-                    "status_text": status_text(a.status, a.soll, a.ist), "gleis": a.gleis}
+                    "status_text": status_text(a.status, a.soll, a.ist), "gleis": a.gleis,
+                    "position": None}  # Fahrzeug auf der Strecke: noch keine Quelle (Aufgabe 7)
         liste = self._abfahrten_liste(jetzt, self.filter)
         text = {"bus": "nur Busse", "zug": "nur Züge"}.get(self.filter, f"nur {self.filter}") if self.filter else None
         if self.filter and any(c.isdigit() for c in self.filter):  # D-106: Liniennummer mit Verkehrsmittel
             art = self.filter_art or (liste[0].art if liste else None)
             if art:
                 text = f"nur {'Bus' if art == 'bus' else 'Zug'} {self.filter}"
-        return {"filter_text": text, "zeilen": [zeile(a) for a in liste]}
+        zeilen = [zeile(a) for a in liste]
+        return {"filter_text": text, "los": self._los(zeilen[:3]), "zeilen": zeilen}
+
+    def _los(self, zeilen) -> Optional[dict]:
+        """Minuten bis zum Losgehen für die erste gezeigte Abfahrt ohne Ausfall, die noch mindestens 1 Min. entfernt
+        ist (D-169); negativ, wenn sie zu Fuß nicht mehr zu schaffen ist (D-167)."""
+        z = next((z for z in zeilen if z["status"] != "AUSFALL" and z["in_min"] >= 1), None)
+        return z and {"min": z["in_min"] - self.einstellungen["fussweg_min"],
+                      "prognose": z["status"] != "KEINE_PROGNOSE"}
+
+    def _himmel(self, jetzt) -> dict:
+        jetzt, ort = _min(jetzt), self._koordinaten()  # je Minute: sonst malt der Pixoo in der Dämmerung dauernd neu
+        if ort:
+            hoehe, vormittag = himmel.sonnenstand(jetzt, *ort)
+        else:  # ohne Standort: Tag von 8 bis 18 Uhr
+            stunde = jetzt.astimezone(BERLIN).hour
+            hoehe, vormittag = (20 if 8 <= stunde < 18 else -20), stunde < 12
+        lauf = himmel.finsternis(jetzt)
+        return {"hoehe": round(hoehe, 1), "vormittag": vormittag, "mond": round(himmel.mondphase(jetzt), 2),
+                "finsternis": None if lauf is None else round(lauf, 2)}
+
+    def _wetter_block(self, jetzt) -> Optional[dict]:
+        w = self._wetter
+        if w is None or not self.einstellungen["wetter"] or self._koordinaten() != self._wetter_ort \
+                or _u(jetzt) - _u(w.stand) > WETTER_GILT:
+            return None
+        return {"lage": w.lage, "temp": w.temp}
+
+    def pixoo_daten(self, jetzt: datetime) -> dict:
+        """`anzeige_daten` ohne die ausgeblendeten Ziele (D-138): Browser und Alexa bleiben vollständig.
+        Die Losgehzeit gehört nur zu Zeilen, die auf dem Pixoo zu sehen sind."""
+        d = self.anzeige_daten(jetzt)
+        d["hinweis"] = self._pixoo_hinweis(d, jetzt)
+        if d["abfahrten"]:
+            aus = self.einstellungen["ziele_ausblenden"]
+            zeilen = [z for z in d["abfahrten"]["zeilen"] if z["ziel"] not in aus]
+            d["abfahrten"] = {**d["abfahrten"], "zeilen": zeilen}
+            d["abfahrten"]["los"] = self._los(zeilen[:sichtbare_zeilen(d)])
+        return d
+
+    def _pixoo_hinweis(self, d, jetzt) -> Optional[str]:
+        return d["hinweis"]
 
     def anzeige_daten(self, jetzt: datetime) -> dict:
         a = self._ansicht(jetzt)
@@ -1027,6 +1112,8 @@ class Kern:
             {"zeit": lokal.strftime("%H:%M"), "datum": f"{WOCHENTAGE[lokal.weekday()]}, {lokal.day}. {MONATE[lokal.month - 1]}"},
             "frische": self._frische(a, jetzt),
             "hinweis": " · ".join(self._hinweise(jetzt)) or None,
+            "himmel": None if ohne_uhr else self._himmel(jetzt),
+            "wetter": None if ohne_uhr else self._wetter_block(jetzt),
             "widgets": [] if a in (Ansicht.SCHLAF, Ansicht.UHR_WIRD_GESTELLT) else self._widgets(jetzt),
             "abfahrten": self._abfahrten_block(jetzt) if a is Ansicht.ABFAHRTEN else None,
             "route": self._route_block() if a is Ansicht.ROUTE else None,

@@ -10,6 +10,13 @@
     "text": null
   },
   "hinweis": null,
+  "himmel": {
+    "hoehe": 12.5,
+    "vormittag": true,
+    "mond": 0.59,
+    "finsternis": null
+  },
+  "wetter": null,
   "widgets": [
     {
       "art": "uhr",

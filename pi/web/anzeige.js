@@ -110,6 +110,7 @@ function abfahrten(m, d) {
   if (zuege.length) m.append(gruppe('Züge', 'zuege', zuege));
   if (busse.length) m.append(gruppe('Busse', 'busse', busse));
   if (!a.zeilen.length) m.append(el('p', 'leer', 'Keine Abfahrten'));
+  if (d.wetter) m.append(el('p', 'quelle', 'Wetter: Deutscher Wetterdienst über Bright Sky, vereinfacht dargestellt'));
 }
 
 function gruppe(name, klasse, zeilen) {

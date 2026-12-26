@@ -7,7 +7,7 @@ import re
 from math import cos, pi
 
 from .himmel import palette
-from .pixoo_bild import (BREITE, GELB, GRAU, GRUEN, ROT, WEISS, Bild, _d, _hinweis, _l, _linie, _mitte, _s,
+from .pixoo_bild import (BREITE, GELB, GRAU, GRUEN, ROT, WEISS, Bild, _d, _kurz, _l, _linie, _mitte, _s,
                          _veraltet, normalisiere)
 
 BILDER = 8
@@ -128,21 +128,21 @@ def _gleis(b, verlassen, bus):
 def _dritte_zeile(daten) -> str:
     """Hinweis vor Filter (D-106), sonst leer."""
     if _s(daten, "hinweis").strip():
-        class Fang:  # `_hinweis` kürzt selbst; ohne `frische`, „veraltet“ steht unten
-            def text(self, x, y, s, farbe):
-                self.s = s
-        fang = Fang()
-        _hinweis(fang, {"hinweis": daten["hinweis"]})
-        return fang.s
+        return _kurz(_s(daten, "hinweis"))  # „veraltet“ steht unten
     text = _s(_d(daten, "abfahrten"), "filter_text").strip()
     if len(normalisiere(text)) > 16:  # D-106: ohne Verkehrswort
         text = re.sub(r"(?i)\b(bus|zug) ", "", text)
     return normalisiere(text)[:16]
 
 
+def sichtbare_zeilen(daten) -> int:
+    """So viele Abfahrten sind zu sehen: Hinweis oder Filter belegt den Platz der dritten."""
+    return 2 if _dritte_zeile(daten) else 3
+
+
 def _oben(b, daten, alt):
     dritte = _dritte_zeile(daten)
-    zeilen = [z if isinstance(z, dict) else {} for z in _l(_d(daten, "abfahrten"), "zeilen")[:2 if dritte else 3]]
+    zeilen = [z if isinstance(z, dict) else {} for z in _l(_d(daten, "abfahrten"), "zeilen")[:sichtbare_zeilen(daten)]]
     for y, zeile in zip((1, 18, 26), zeilen):
         _abfahrt(b, y, zeile, alt)
     if zeilen:

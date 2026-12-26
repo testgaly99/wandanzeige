@@ -581,3 +581,11 @@ def test_status_und_faelligkeitstexte_mindestens_2rem(seite, testseite, name, se
       return [...document.querySelectorAll(sel)].filter(e => e.getClientRects().length)
         .map(e => [e.className, parseFloat(getComputedStyle(e).fontSize) / r]).filter(x => x[1] < 1.99) }""", selektor)
     assert klein == []
+
+
+def test_wetter_quellenangabe_nur_mit_wetter(seite, testseite):
+    satz = "Wetter: Deutscher Wetterdienst über Bright Sky, vereinfacht dargestellt"
+    zeige(seite, testseite, vertrag("abfahrten"))
+    assert seite.get_by_text(satz).is_visible()
+    zeige(seite, testseite, {**vertrag("abfahrten"), "wetter": None})
+    assert seite.locator(".abfahrt").count() == 4 and seite.get_by_text(satz).count() == 0

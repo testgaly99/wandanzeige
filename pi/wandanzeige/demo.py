@@ -15,6 +15,7 @@ from . import einstellungen as ein
 from .kern import Kern
 from .modelle import BERLIN, UTC, Abfahrt, Abschnitt, KontingentErschoepft, Ort, Verbindung, status_aus
 from .quellen import kalender, openboards, todoist, transitous
+from .quellen.wetter import Wetter
 
 log = logging.getLogger(__name__)
 HINWEIS = "Demo: erfundene Daten, keine echten Abfahrten"
@@ -103,6 +104,7 @@ class DemoQuellen:
                                           plan_a_b=transitous.plan_a_b, suche_ort=self._suche_ort)
         self.todoist = SimpleNamespace(hole_aufgaben=self._aufgaben, sortiere=todoist.sortiere)
         self.kalender = SimpleNamespace(hole_ics=self._hole_ics, termine=kalender.termine)
+        self.wetter = SimpleNamespace(hole_wetter=self._wetter)
 
     async def _openboards(self, sitzung, zugang, station, jetzt):
         self.aufrufe["openboards"] += 1
@@ -111,6 +113,10 @@ class DemoQuellen:
     async def _stoptimes(self, sitzung, ort, jetzt, repo_url):
         self.aufrufe["transitous_stoptimes"] += 1
         return _tafel(jetzt)
+
+    async def _wetter(self, sitzung, lat, lon, ua):
+        self.aufrufe["wetter"] += 1
+        return Wetter("heiter", 12, self.uhr())
 
     async def _plane(self, sitzung, von, nach, zeit, ankunft, kontingent, repo_url, jetzt):
         """Wie das echte `plane`: Kontingent prüfen, jede Anfrage zählen. Abfahrt: die zwei ersten Züge ab `zeit`;
@@ -176,6 +182,9 @@ class DemoKern(Kern):
         d = super().anzeige_daten(jetzt)
         d["hinweis"] = " · ".join(x for x in (HINWEIS, d["hinweis"]) if x)
         return d
+
+    def _pixoo_hinweis(self, d, jetzt) -> str | None:
+        return " · ".join(self._hinweise(jetzt)) or None  # der Demo-Zusatz verdrängte die dritte Abfahrt
 
 
 

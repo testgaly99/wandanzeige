@@ -239,7 +239,8 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
         return web.json_response({
             "einstellungen": kern.einstellungen,
             "geheimnisse": {n: "gesetzt" if g.get(n) else "leer"
-                            for n in einstellungen.GEHEIMNISSE if n not in _PASSWORT_FELDER}})
+                            for n in einstellungen.GEHEIMNISSE if n not in _PASSWORT_FELDER},
+            "ziele_gesehen": kern.ziele_gesehen()})
 
     async def einstellungen_speichern(request):
         teil = await _json(request)

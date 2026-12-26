@@ -485,6 +485,15 @@ def test_einstellungen_get_hat_vertragsform(u, lade_fixture):
     u.lauf(t)
 
 
+def test_einstellungen_get_liefert_gesehene_ziele(tmp_path):
+    u = Umgebung(tmp_path, FakeKern(rueckgaben={"ziele_gesehen": ["Testdorf"]}))
+
+    async def t(c):
+        _, inhalt, _ = await c.get("/api/einstellungen", sitzung=await c.mit_passwort())
+        assert inhalt["ziele_gesehen"] == ["Testdorf"]
+    u.lauf(t)
+
+
 @pytest.mark.parametrize("teil, teiltext", [
     ({"fussweg_min": "fünf"}, "fussweg_min: ganze Zahl ab 0 erwartet"),
     ({"gibtsnicht": 1}, "unbekannter Schlüssel: gibtsnicht"),

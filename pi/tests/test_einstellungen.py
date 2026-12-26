@@ -303,3 +303,29 @@ def test_hinweis_nennt_keine_fachbegriffe(tmp_path):
     e.lade(p)
     assert "Kopie der alten Datei liegt auf dem Pi" in e.rueckfall_hinweis
     assert ".kaputt" not in e.rueckfall_hinweis and "Datenordner" not in e.rueckfall_hinweis
+
+
+def test_eb5_neue_schluessel_alte_datei_laedt_mit_standardwerten(tmp_path):
+    (tmp_path / "e.json").write_text('{"fussweg_min": 7}', encoding="utf-8")
+    d = e.lade(tmp_path / "e.json")
+    assert (d["wetter"], d["ziele_ausblenden"], d["fussweg_min"]) == (True, [], 7)
+
+
+@pytest.mark.parametrize("teil", [{"wetter": 1}, {"ziele_ausblenden": "Testdorf"}, {"ziele_ausblenden": [None]}])
+def test_eb5_neue_schluessel_werden_geprueft(teil):
+    with pytest.raises(ValueError):
+        e.pruefe(teil)
+
+
+@pytest.mark.parametrize("lat, lon, feld", [
+    (float("inf"), 10.0, "lat"), (float("nan"), 10.0, "lat"), (90.1, 10.0, "lat"), (-91, 10.0, "lat"),
+    (50.0, float("-inf"), "lon"), (50.0, 180.5, "lon"), (50.0, -181, "lon"), (10 ** 400, 10.0, "lat"),
+])
+def test_eb5_koordinaten_ausserhalb_werden_abgelehnt(lat, lon, feld):
+    with pytest.raises(ValueError, match=f"heimat.{feld}: Zahl von -"):
+        e.pruefe({"heimat": {"name": "Testdorf", "lat": lat, "lon": lon, "stop_id": ""}})
+
+
+@pytest.mark.parametrize("lat, lon", [(90, 180), (-90, -180), (0.0, 0.0), (None, None)])
+def test_eb5_koordinaten_an_den_grenzen_gelten(lat, lon):
+    e.pruefe({"heimat": {"name": "Testdorf", "lat": lat, "lon": lon, "stop_id": ""}})

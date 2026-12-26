@@ -16,10 +16,11 @@ from wandanzeige import ausgaenge, einstellungen as ein
 from wandanzeige.einstellungen import STANDARD
 from wandanzeige.einstellungen_api import routen
 from wandanzeige.kern import Kern, brauche_abruf, echte_quellen, veraltet
-from wandanzeige.modelle import BERLIN, UTC, Ansicht, Ort
+from wandanzeige.modelle import BERLIN, UTC, Abfahrt, Ansicht, Ort, status_aus
 from wandanzeige.pixoo import Pixoo, PixooAttrappe
 from wandanzeige.quellen import QuelleFehler
 from wandanzeige.quellen.transitous import parse_plan
+from wandanzeige.quellen.wetter import Wetter
 from wandanzeige.warnungen import HINWEIS_VOICE_MONKEY
 
 OB = "https://apis.deutschebahn.com/db-api-marketplace/apis/open-boards/v1/departures"
@@ -124,16 +125,32 @@ class Sitzung(FakeSitzung):
         return [a for a in self.aufrufe if a["url"].startswith(anfang)]
 
 
+class WetterFake:
+    """Test-Quelle: `wert` ist die Antwort, eine Ausnahme wird geworfen. `aufrufe` = (lat, lon, ua)."""
+
+    def __init__(self):
+        self.wert, self.aufrufe = Wetter("sonne", 12, hm(11, 30)), []
+
+    async def hole_wetter(self, sitzung, lat, lon, ua):
+        self.aufrufe.append((lat, lon, ua))
+        if isinstance(self.wert, BaseException):
+            raise self.wert
+        return self.wert
+
+
 class Aufbau:
     def __init__(self, tmp_path, einst=None, geheim=None, uhr_gestellt=True, **kw):
         self.pfad = tmp_path / "zustand.json"
         self.einst = {**copy.deepcopy(STANDARD), **copy.deepcopy(EINST), **(einst or {})}
         self.geheim = {**GEHEIM, **(geheim or {})}
         self.sitz, self.aus, self.kw = Sitzung(), ausgaenge.Attrappe(), kw
+        self.wetter = WetterFake()
         self.kern = self._kern(uhr_gestellt)
 
     def _kern(self, uhr_gestellt):
-        return Kern(copy.deepcopy(self.einst), dict(self.geheim), self.pfad, echte_quellen(), self.aus,
+        q = echte_quellen()
+        q.wetter = self.wetter
+        return Kern(copy.deepcopy(self.einst), dict(self.geheim), self.pfad, q, self.aus,
                     uhr_gestellt, sitzung=self.sitz, **self.kw)
 
     def neustart(self, uhr_gestellt=True):
@@ -977,7 +994,7 @@ def test_einstellungs_api_mit_echtem_kern(tmp_path):
             kopf = {**kopf, "Cookie": f"sitzung={cookie}"}
             async with c.get("/api/einstellungen", headers=kopf) as g:
                 v5 = await g.json()
-            assert set(v5) == {"einstellungen", "geheimnisse"} and v5["einstellungen"]["fussweg_min"] == 8
+            assert set(v5) == {"einstellungen", "geheimnisse", "ziele_gesehen"} and v5["einstellungen"]["fussweg_min"] == 8
             assert v5["geheimnisse"]["db_api_key"] == "gesetzt" and "passwort_hash" not in v5["geheimnisse"]
             async with c.post("/api/einstellungen", json={"fussweg_min": 9}, headers=kopf) as p:
                 assert p.status == 200 and (await p.json())["fussweg_min"] == 9
@@ -1752,3 +1769,313 @@ def test_verschwundene_fahrt_nach_anschluss_weg_zeigt_nie_puenktlich(tmp_path, a
     anzeige_vertrag(d)
     assert d["warnung"]["grund"] == "anschluss"
     assert {x["status"] for x in d["warnung"]["plan"]["abschnitte"]} == {"KEINE_PROGNOSE"}
+
+
+# --- EB5: Losgehzeit, ausgeblendete Ziele ---------------------------------------------------
+def abf(soll, ist="soll", ziel="Beispielstadt", ausfall=False, linie="S9"):
+    ist = soll if ist == "soll" else ist
+    return Abfahrt(linie, ziel, "zug", soll, ist, status_aus(soll, ist, ist is not None, ausfall), "1",
+                   f"syn-{soll.isoformat()}-{ziel}")
+
+
+def tafel(tmp_path, jetzt, *abfahrten, **einst):
+    """Abfahrten-Ansicht offen, Tafel direkt im Cache."""
+    a = Aufbau(tmp_path, einst={"fussweg_min": 5, **einst})
+    a.kern.ab_cache["openboards"] = (list(abfahrten), jetzt)
+    a.kern.abfahrten_offen = True
+    return a.kern
+
+
+def ziele(d):
+    return [z["ziel"] for z in d["abfahrten"]["zeilen"]]
+
+
+def test_ausgeblendetes_ziel_fehlt_nur_auf_dem_pixoo(tmp_path, anzeige_vertrag):
+    k = tafel(tmp_path, hm(11, 30), abf(hm(11, 40), ziel="Testdorf"), abf(hm(11, 50)),
+              ziele_ausblenden=["Testdorf"])
+    pixoo, browser = k.pixoo_daten(hm(11, 30)), k.anzeige_daten(hm(11, 30))
+    anzeige_vertrag(pixoo)
+    anzeige_vertrag(browser)
+    assert ziele(browser) == ["Testdorf", "Beispielstadt"] and ziele(pixoo) == ["Beispielstadt"]
+    assert browser["abfahrten"]["los"]["min"] == 5 and pixoo["abfahrten"]["los"]["min"] == 15  # je eigene Liste
+
+
+def test_unbekanntes_ziel_bleibt_auf_dem_pixoo(tmp_path):
+    k = tafel(tmp_path, hm(11, 30), abf(hm(11, 40), ziel="Musterhausen Ost"), ziele_ausblenden=["Testdorf"])
+    assert ziele(k.pixoo_daten(hm(11, 30))) == ["Musterhausen Ost"]
+
+
+@pytest.mark.parametrize("jetzt, ab, soll", [
+    (datetime(2027, 3, 1, 23, 58, tzinfo=BERLIN), datetime(2027, 3, 2, 0, 10, tzinfo=BERLIN), 7),
+    # Sommerzeit beginnt (2:00 -> 3:00) und endet (3:00 -> 2:00): echte Minuten, nicht Wandzeit
+    (datetime(2027, 3, 28, 1, 58, tzinfo=BERLIN), datetime(2027, 3, 28, 3, 10, tzinfo=BERLIN), 7),
+    (datetime(2027, 10, 31, 2, 58, tzinfo=BERLIN), datetime(2027, 10, 31, 2, 10, fold=1, tzinfo=BERLIN), 7),
+])
+def test_los_minuten_ueber_mitternacht_und_zeitumstellung(tmp_path, jetzt, ab, soll):
+    k = tafel(tmp_path, jetzt, abf(ab))
+    assert k.anzeige_daten(jetzt)["abfahrten"]["los"] == {"min": soll, "prognose": True}
+
+
+def los(tmp_path, *abfahrten):
+    return tafel(tmp_path, hm(11, 30), *abfahrten).anzeige_daten(hm(11, 30))["abfahrten"]["los"]
+
+
+def test_los_ueberspringt_den_ausfall(tmp_path):
+    assert los(tmp_path, abf(hm(11, 40), ausfall=True), abf(hm(11, 50))) == {"min": 15, "prognose": True}
+
+
+def test_los_wird_negativ_wenn_zu_fuss_nicht_mehr_zu_schaffen(tmp_path):
+    assert los(tmp_path, abf(hm(11, 33)))["min"] == -2
+
+
+def test_abfahrt_in_0_minuten_bleibt_und_los_gehoert_zur_naechsten(tmp_path):
+    k = tafel(tmp_path, hm(11, 30), abf(hm(11, 30)), abf(hm(11, 45), ziel="Testdorf"))
+    d = k.anzeige_daten(hm(11, 30))["abfahrten"]
+    assert [z["in_min"] for z in d["zeilen"]] == [0, 15] and d["los"]["min"] == 10
+
+
+def test_los_ohne_prognose_ist_als_solches_markiert(tmp_path):
+    assert los(tmp_path, abf(hm(11, 40), ist=None)) == {"min": 5, "prognose": False}
+
+
+def test_los_nur_aus_den_ersten_drei_zeilen(tmp_path):
+    weg = [abf(hm(11, 31 + n), ausfall=True) for n in range(3)]
+    assert los(tmp_path, *weg, abf(hm(11, 50))) is None
+
+
+# --- EB5: Himmel und Wetter -------------------------------------------------------------------
+@pytest.mark.parametrize("heimat", [None, {**HEIM, "lat": None, "lon": None}])
+@pytest.mark.parametrize("stunde, hoehe, vormittag", [(7, -20, True), (8, 20, True), (17, 20, False), (18, -20, False)])
+def test_himmel_ohne_koordinaten_nach_uhrzeit(tmp_path, heimat, stunde, hoehe, vormittag):
+    a = Aufbau(tmp_path, einst={"heimat": heimat})
+    h = a.kern.anzeige_daten(hm(stunde, 0))["himmel"]
+    assert (h["hoehe"], h["vormittag"], h["finsternis"]) == (hoehe, vormittag, None) and 0 <= h["mond"] <= 1
+    r(a.kern.takt(hm(12, 0)))
+    assert a.wetter.aufrufe == []  # ohne Koordinaten kein Abruf
+
+
+def test_himmel_mit_koordinaten_und_ohne_uhr_null(tmp_path):
+    a = Aufbau(tmp_path)
+    h = a.kern.anzeige_daten(hm(12, 0))["himmel"]
+    assert 30 < h["hoehe"] < 33 and h["hoehe"] == round(h["hoehe"], 1) and h["mond"] == round(h["mond"], 2)
+    a.neustart(uhr_gestellt=False)
+    assert a.kern.anzeige_daten(hm(12, 0))["himmel"] is None
+
+
+def test_koordinate_null_ist_gueltig(tmp_path):
+    a = Aufbau(tmp_path, einst={"heimat": {**HEIM, "lat": 0.0, "lon": 0.0}})
+    r(a.kern.takt(hm(11, 30)))
+    assert [x[:2] for x in a.wetter.aufrufe] == [(0.0, 0.0)]
+
+
+def test_wetter_hoechstens_einmal_je_30_minuten(tmp_path, anzeige_vertrag):
+    a = Aufbau(tmp_path)
+    taktet(a, hm(11, 30), hm(11, 59, 30))
+    assert len(a.wetter.aufrufe) == 1 and a.wetter.aufrufe[0][2].startswith("wandanzeige/")
+    taktet(a, hm(12, 0), hm(12, 0))
+    assert len(a.wetter.aufrufe) == 2
+    d = a.kern.anzeige_daten(hm(12, 0))
+    anzeige_vertrag(d)
+    assert d["wetter"] == {"lage": "sonne", "temp": 12}
+
+
+def test_wetter_nie_im_schlaf_und_nicht_ohne_uhr_oder_einstellung(tmp_path):
+    a = Aufbau(tmp_path)
+    taktet(a, hm(1, 30), hm(5, 59), 600)
+    assert a.wetter.aufrufe == []
+    a.neustart(uhr_gestellt=False)
+    r(a.kern.takt(hm(11, 30)))
+    assert a.wetter.aufrufe == []
+    b = Aufbau(unter(tmp_path, "b"), einst={"wetter": False})
+    r(b.kern.takt(hm(11, 30)))
+    assert b.wetter.aufrufe == [] and b.kern.anzeige_daten(hm(11, 30))["wetter"] is None
+
+
+def test_wetterausfall_neuer_versuch_nach_10_min_und_keine_stoerung(tmp_path, lade_fixture):
+    def frische(a):
+        a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
+        r(a.kern.takt(hm(11, 29)))  # erst danach öffnen: der erste Takt schließt die Ansicht
+        r(a.kern.zeige_abfahrten(None, hm(11, 30)))
+        r(a.kern.takt(hm(11, 30)))
+        d = a.kern.anzeige_daten(hm(11, 30))
+        assert d["ansicht"] == "ABFAHRTEN" and d["frische"]["veraltet"] is False
+        return d["frische"]
+
+    gut = frische(Aufbau(unter(tmp_path, "b")))
+    a = Aufbau(tmp_path)
+    a.wetter.wert = QuelleFehler("Bright Sky: HTTP 500")
+    assert frische(a) == gut and a.kern.anzeige_daten(hm(11, 30))["wetter"] is None
+    taktet(a, hm(11, 31), hm(11, 38, 30))
+    assert len(a.wetter.aufrufe) == 1
+    taktet(a, hm(11, 39), hm(11, 39))
+    assert len(a.wetter.aufrufe) == 2
+    d = a.kern.anzeige_daten(hm(11, 39))  # direkt nach dem Fehlschlag: die Tafel ist weiter frisch
+    assert d["ansicht"] == "ABFAHRTEN" and d["frische"] == {"stand": "11:39", "veraltet": False, "text": None}
+    assert "wetter" not in a.kern._ausfall_seit
+    assert "wetter" not in [q["name"] for q in a.kern.status(hm(11, 39))["quellen"]]
+
+
+def test_wetterfehler_im_protokoll_ohne_koordinaten_und_adresse(tmp_path, caplog):
+    a = Aufbau(tmp_path, einst={"heimat": {**HEIM, "lat": 50.1234, "lon": 10.5678}})
+    a.wetter.wert = OSError("https://api.brightsky.dev/current_weather?lat=50.1&lon=10.6 (50.1234, 10.5678)")
+    r(a.kern.takt(hm(11, 30)))
+    assert "Wetter: OSError" in caplog.text
+    for geheim in ("50.1", "10.5", "10.6", "brightsky", "http"):
+        assert geheim not in caplog.text, geheim
+
+
+def test_wetter_ausgeschaltet_holt_und_zeigt_nichts_mehr(tmp_path):
+    a = Aufbau(tmp_path)
+    r(a.kern.takt(hm(11, 30)))
+    assert a.kern.anzeige_daten(hm(11, 30))["wetter"] is not None
+    r(a.kern.speichere_einstellungen({"wetter": False}))
+    assert a.kern.anzeige_daten(hm(11, 30))["wetter"] is None
+    r(a.kern.takt(hm(12, 30)))
+    assert len(a.wetter.aufrufe) == 1
+
+
+def test_ohne_repo_url_kein_wetterabruf(tmp_path, caplog):
+    a = Aufbau(tmp_path, einst={"repo_url": ""})
+    r(a.kern.takt(hm(11, 30)))
+    assert a.wetter.aufrufe == [] and "Wetter: ValueError" in caplog.text
+
+
+def test_wetter_bleibt_beim_ausfall_2_stunden(tmp_path):
+    a = Aufbau(tmp_path)
+    r(a.kern.takt(hm(11, 30)))
+    a.wetter.wert = QuelleFehler("aus")
+    r(a.kern.takt(hm(12, 0)))
+    assert a.kern.anzeige_daten(hm(13, 30))["wetter"] == {"lage": "sonne", "temp": 12}
+    assert a.kern.anzeige_daten(hm(13, 30, 1))["wetter"] is None
+
+
+def test_neue_heimat_verwirft_das_alte_wetter_und_holt_neu(tmp_path):
+    a = Aufbau(tmp_path)
+    r(a.kern.takt(hm(11, 30)))
+    r(a.kern.speichere_einstellungen({"heimat": {**HEIM, "lat": 51.0}}))
+    assert a.kern.anzeige_daten(hm(11, 30))["wetter"] is None
+    r(a.kern.takt(hm(11, 31)))
+    assert [x[0] for x in a.wetter.aufrufe] == [50.0, 51.0]
+
+
+def test_echte_quellen_kennen_wetter():
+    from wandanzeige.quellen import wetter
+    assert echte_quellen().wetter is wetter
+
+
+def test_pixoo_bilder_werden_nur_bei_neuen_daten_gemalt(tmp_path, monkeypatch):
+    from wandanzeige import kern as kernmodul
+    gemalt, echt = [], kernmodul.rendere_folge
+    monkeypatch.setattr(kernmodul, "rendere_folge", lambda *x: gemalt.append(1) or echt(*x))
+    k = kern_mit(tmp_path, {**PIX, "wetter": False}, pixoo=PixooAttrappe())
+    for t_ in (hm(11, 30), hm(11, 30), hm(11, 31)):
+        r(k.takt(t_))
+    assert len(gemalt) == 2
+
+
+def test_ziele_gesehen_aus_den_gewaehlten_quellen_und_linien(tmp_path):
+    a = Aufbau(tmp_path, einst={"linien": ["S9"]})
+    a.kern.ab_cache["openboards"] = ([abf(hm(9, 0), ziel="Testdorf"), abf(hm(11, 40)), abf(hm(11, 50)),
+                                      abf(hm(11, 45), ziel="Musterhausen Ost", linie="999")], hm(9, 0))
+    a.kern.ab_cache["transitous"] = ([abf(hm(11, 40), ziel="Anderswo")], hm(9, 0))  # Quelle nicht gewählt
+    assert a.kern.ziele_gesehen() == ["Beispielstadt", "Testdorf"]  # auch längst Abgefahrenes, ohne Doppelte
+
+
+def test_wetter_wird_nach_warnungen_und_bild_geholt(tmp_path, monkeypatch):
+    a = Aufbau(tmp_path)
+    folge = []
+    for name in ("_fahrten_abfragen", "_pixoo_zeichnen"):
+        async def merken(jetzt, name=name, echt=getattr(a.kern, name)):
+            folge.append(name)
+            await echt(jetzt)
+        monkeypatch.setattr(a.kern, name, merken)
+
+    async def wetter(*_):
+        folge.append("wetter")
+        return a.wetter.wert
+    a.kern.q.wetter = SimpleNamespace(hole_wetter=wetter)
+    r(a.kern.takt(hm(11, 30)))
+    assert folge == ["_fahrten_abfragen", "_pixoo_zeichnen", "wetter"]
+
+
+# --- Nachbesserung 1: was wirklich an den Pixoo geht -------------------------------------------
+class Mitschnitt(PixooAttrappe):
+    def __init__(self):
+        super().__init__()
+        self.folgen = []
+
+    async def zeige(self, sitzung, adresse, token, bilder, jetzt):
+        self.folgen.append(list(bilder))
+        return await super().zeige(sitzung, adresse, token, bilder, jetzt)
+
+
+def pixoo_kern(tmp_path, *abfahrten, **einst):
+    """Offene Abfahrten mit Pixoo, Tafel im Cache (gilt bis eine Minute nach 11:30 ohne neuen Abruf)."""
+    p = Mitschnitt()
+    k = kern_mit(tmp_path, {**PIX, "wetter": False, "fussweg_min": 5, **einst}, pixoo=p)
+    r(k.takt(hm(11, 29)))
+    k.ab_cache["openboards"] = (list(abfahrten), hm(11, 30))
+    k._letzter.update(openboards=hm(11, 30), abfahrten=hm(11, 30))
+    k._erfolg["openboards"] = hm(11, 30)
+    k.abfahrten_offen = True
+    r(k.takt(hm(11, 30)))
+    return k, p
+
+
+def test_gesendetes_bild_ohne_ausgeblendetes_ziel(tmp_path):
+    bleibt, weg = abf(hm(11, 50)), abf(hm(11, 40), ziel="Testdorf")
+    _, mit = pixoo_kern(unter(tmp_path, "a"), weg, bleibt, ziele_ausblenden=["Testdorf"])
+    _, nur = pixoo_kern(unter(tmp_path, "b"), bleibt)
+    assert mit.folgen[-1] == nur.folgen[-1]
+
+
+def test_aenderung_in_derselben_minute_malt_neu(tmp_path):
+    k, p = pixoo_kern(tmp_path, abf(hm(11, 40)))
+    k.ab_cache["openboards"] = ([abf(hm(11, 40), ausfall=True)], hm(11, 30))
+    r(k.takt(hm(11, 30, 5)))
+    assert p.folgen[-1] != p.folgen[-2]
+
+
+def test_neue_kuerzel_malen_neu(tmp_path):
+    p = Mitschnitt()
+    a = mit_plan(tmp_path, itin("12:17"), einst={**PIX, "wetter": False}, pixoo=p)
+    r(a.kern.takt(hm(11, 29)))
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
+    r(a.kern.takt(hm(11, 30)))
+    r(a.kern.speichere_einstellungen({"pixoo": {**a.kern.einstellungen["pixoo"], "kuerzel": {ZIEL.name: "XYZ"}}}))
+    r(a.kern.takt(hm(11, 30, 5)))
+    assert p.folgen[-1] != p.folgen[-2]
+
+
+# --- Nachbesserung 2: Losgehzeit nur zu sichtbaren Zeilen --------------------------------------
+def drei(*zuerst):
+    return [abf(hm(11, 31), ausfall=True), abf(hm(11, 32), ausfall=True), abf(hm(11, 55))]
+
+
+@pytest.mark.parametrize("belegt", ["hinweis", "filter"])
+def test_los_nie_fuer_die_auf_dem_pixoo_unsichtbare_dritte_zeile(tmp_path, belegt):
+    k = tafel(tmp_path, hm(11, 30), *drei())
+    if belegt == "hinweis":
+        k.geheimnisse_defekt = True
+    else:
+        k.filter = "zug"
+    assert k.pixoo_daten(hm(11, 30))["abfahrten"]["los"] is None
+    assert k.anzeige_daten(hm(11, 30))["abfahrten"]["los"] == {"min": 20, "prognose": True}
+
+
+def test_los_fuer_die_dritte_zeile_wenn_sie_sichtbar_ist(tmp_path):
+    k = tafel(tmp_path, hm(11, 30), *drei())
+    assert k.pixoo_daten(hm(11, 30))["abfahrten"]["los"] == {"min": 20, "prognose": True}
+
+
+# --- Nachbesserung 3: Himmel je Minute ----------------------------------------------------------
+@pytest.mark.parametrize("minute", [
+    datetime(2027, 3, 1, 6, 45, tzinfo=BERLIN),       # Sonnenaufgang
+    datetime(2028, 12, 31, 17, 30, tzinfo=BERLIN),    # Mondfinsternis
+])
+def test_pixoo_daten_stehen_innerhalb_einer_minute_still(tmp_path, minute):
+    k = Aufbau(tmp_path).kern
+    erst = k.pixoo_daten(minute)
+    assert all(k.pixoo_daten(minute + timedelta(seconds=s)) == erst for s in range(5, 60, 5))
+    f = erst["himmel"]["finsternis"]
+    assert f is None if minute.year == 2027 else f == round(f, 2)
