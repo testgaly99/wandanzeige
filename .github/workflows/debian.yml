@@ -33,9 +33,13 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           git fetch -q --depth=1 origin "${GITHUB_REF}"
           git checkout -q FETCH_HEAD
-      - name: pytest (Standard-Auswahl aus pytest.ini)
-        working-directory: pi
-        run: python3 -m pytest tests
+      - name: pytest (Standard-Auswahl aus pytest.ini, als normaler Nutzer wie auf dem Pi)
+        # einrichten.sh verweigert root (User-Dienst); der Container ist root, darum ein eigener Nutzer (zweiter Lauf 2026-12-26: 4 Tests rot)
+        run: |
+          set -euo pipefail
+          useradd -m ci
+          chown -R ci:ci .
+          su ci -c "cd pi && python3 -m pytest tests"
       - name: Shell-Syntax
         run: bash -n einrichtung/einrichten.sh
       - name: systemd-analyze verify
