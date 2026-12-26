@@ -1,0 +1,23 @@
+{
+  "weather": {
+    "timestamp": "2027-03-01T06:00:00+00:00",
+    "source_id": 999,
+    "cloud_cover": 62.0,
+    "condition": "dry",
+    "icon": "partly-cloudy-day",
+    "temperature": -1.6
+  },
+  "sources": [
+    {
+      "id": 999,
+      "dwd_station_id": "00999",
+      "wmo_station_id": "99999",
+      "station_name": "Beispielstadt",
+      "observation_type": "synop",
+      "lat": 52.5,
+      "lon": 13.4,
+      "height": 50.0,
+      "distance": 1000
+    }
+  ]
+}
