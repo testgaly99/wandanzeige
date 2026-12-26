@@ -685,12 +685,12 @@ class Kern:
             self._speichere()
             await self._handy("Wandanzeige", text, False, jetzt)
 
-    async def _monkey(self, kanal, jetzt):
+    async def _monkey(self, kanal, jetzt, text=None):
         token, geraet = self.geheimnisse.get("voice_monkey_token"), self.einstellungen["voice_monkey_geraete"].get(kanal)
         if not token or not geraet:
             return
         try:  # je Aufruf ein eigenes `darf` (im Ausgang), Lampen und Ansage zählen einzeln
-            await self.aus.voice_monkey(self._sitz(), token, geraet, self.kontingente["voice_monkey"], jetzt)
+            await self.aus.voice_monkey(self._sitz(), token, geraet, self.kontingente["voice_monkey"], jetzt, text=text)
         finally:
             self._speichere()
 
@@ -710,7 +710,7 @@ class Kern:
             await self._handy("Hinweis", HINWEIS_VOICE_MONKEY, False, jetzt)
         for k in ("lampen", "ansage"):
             if k in kan:
-                await self._monkey(k, jetzt)
+                await self._monkey(k, jetzt, text=ev.text if k == "ansage" else None)  # D-136: Alexa spricht den Warntext
         e = self.einstellungen
         if ev.art == "WARNUNG_START" and "bildschirm" in kan and e["bildschirm_methode"] == "pixoo" and e["pixoo"]["summer"]:
             adresse, token = self._pixoo_ziel()

@@ -312,7 +312,8 @@ def test_warnung_ablauf_und_vertrag(tmp_path, anzeige_vertrag):
     assert a.handys() == []
     r(a.kern.takt(hm(11, 57)))
     assert [h[2] for h in a.handys()] == ["Geh um 12:09 los, die S9 fährt um 12:17."]
-    assert a.monkeys() == [("voice_monkey", "g-lampen"), ("voice_monkey", "g-ansage")]
+    assert a.monkeys() == [("voice_monkey", "g-lampen"),
+                           ("voice_monkey", "g-ansage", "Geh um 12:09 los, die S9 fährt um 12:17.")]  # D-136
     d = a.kern.anzeige_daten(hm(11, 57, 10))
     assert d["ansicht"] == "WARNUNG"
     w = d["warnung"]
@@ -506,7 +507,7 @@ def test_lampen_und_ansage_sind_zwei_aufrufe_mit_je_eigenem_darf(tmp_path):
         a.kern.kontingente["voice_monkey"].zaehle(hm(11, 30))
     gerufen, geklappt = [], []
 
-    async def wie_echt(sitzung, token, geraet, kontingent, jetzt):
+    async def wie_echt(sitzung, token, geraet, kontingent, jetzt, text=None):
         gerufen.append(geraet)
         if not kontingent.darf(jetzt):
             return False

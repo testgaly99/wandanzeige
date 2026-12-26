@@ -531,7 +531,7 @@ def test_widgets_reihenfolge_pfeil_und_schalter(seite, testseite):
 def test_kanaele_schalter_und_geraete(seite, testseite):
     oeffne(seite, testseite, "warnungen")
     seite.get_by_role("switch", name="Lampen", exact=True).click()
-    seite.get_by_label("Name des Lautsprechers").fill("Küche")
+    seite.get_by_label("Geräte-ID des Lautsprechers (Speaker bei Voice Monkey)").fill("Küche")
     seite.get_by_role("button", name="Speichern").click()
     gespeichert(seite)
     assert posts(testseite, "/api/einstellungen") == [{

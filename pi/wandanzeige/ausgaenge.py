@@ -14,6 +14,7 @@ log = logging.getLogger(__name__)
 
 NTFY_SERVER = "https://ntfy.sh"
 VOICE_MONKEY_URL = "https://api-v3.voicemonkey.io/trigger"
+VOICE_MONKEY_ANSAGE_URL = "https://api-v3.voicemonkey.io/announce"  # D-136: echter Warntext auf einem Speaker-Gerät
 _FRIST = aiohttp.ClientTimeout(total=10)
 _NETZFEHLER = (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError)  # ValueError: Umbruch in Kopfzeile
 
@@ -48,13 +49,14 @@ async def sende_handy(sitzung, thema, titel, text, wichtig, kontingent, jetzt) -
         data=text.encode("utf-8"))
 
 
-async def voice_monkey(sitzung, token, geraet, kontingent, jetzt) -> bool:
-    """Löst ein Routine-Trigger-Gerät aus. Token im Authorization-Kopf, nie in der URL."""
+async def voice_monkey(sitzung, token, geraet, kontingent, jetzt, text: str | None = None) -> bool:
+    """Ohne `text`: löst ein Routine-Trigger-Gerät aus (Lampen). Mit `text`: spricht ihn auf einem Speaker-Gerät
+    (`/announce`, Feld `speech`, D-136). Token im Authorization-Kopf, nie in der URL."""
     return await _sende(
         sitzung, "voice_monkey", kontingent, jetzt,
-        url=VOICE_MONKEY_URL,
+        url=VOICE_MONKEY_URL if text is None else VOICE_MONKEY_ANSAGE_URL,
         headers={"Authorization": f"Bearer {token}"},
-        json={"device": geraet})
+        json={"device": geraet} if text is None else {"device": geraet, "speech": text, "language": "de-DE"})
 
 
 _ausgang: str | None = None  # einmal je Prozesslauf gemerkt
@@ -133,8 +135,8 @@ class Attrappe:
         self.protokoll.append(("handy", titel, text, wichtig))
         return True
 
-    async def voice_monkey(self, sitzung, token, geraet, kontingent, jetzt) -> bool:
-        self.protokoll.append(("voice_monkey", geraet))
+    async def voice_monkey(self, sitzung, token, geraet, kontingent, jetzt, text=None) -> bool:
+        self.protokoll.append(("voice_monkey", geraet) if text is None else ("voice_monkey", geraet, text))
         return True
 
     async def schalte_bildschirm(self, an: bool, methode: str) -> bool:

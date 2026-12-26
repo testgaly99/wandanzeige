@@ -190,8 +190,8 @@ function seiteWarnungen(z) {
       h("div", { className: "feld", "data-feld": "kanaele" }, sw.map(([, s]) => s.knoten), h("div", { className: "fehler", role: "alert" })),
       geheimFeld("ntfy_thema", "Thema für Handy-Meldungen", z),
       geheimFeld("voice_monkey_token", "Zugangsschlüssel für Lampen und Ansage", z),
-      feld("voice_monkey_geraete.lampen", "Name der Lampen", lampen),
-      feld("voice_monkey_geraete.ansage", "Name des Lautsprechers", sprecher)),
+      feld("voice_monkey_geraete.lampen", "Geräte-ID der Lampen (Routine Trigger bei Voice Monkey)", lampen),
+      feld("voice_monkey_geraete.ansage", "Geräte-ID des Lautsprechers (Speaker bei Voice Monkey)", sprecher)),
     werte: () => ({
       kanaele: Object.fromEntries(sw.map(([k, s]) => [k, s.eingabe.checked])),
       voice_monkey_geraete: { lampen: lampen.value.trim(), ansage: sprecher.value.trim() },

@@ -77,6 +77,19 @@ def test_voice_monkey_url_geraet_und_token_im_kopf(fake_sitzung):
     assert kont.stand(JETZT) == 1
 
 
+def test_voice_monkey_ansage_spricht_text_ueber_announce(fake_sitzung):  # D-136
+    url = "https://api-v3.voicemonkey.io/announce"
+    fake_sitzung.antworte(url, json={"success": True})
+    kont = standard_kontingente()["voice_monkey"]
+    text = "Geh um 12:09 los, die S9 fährt um 12:17."
+    assert asyncio.run(ausgaenge.voice_monkey(fake_sitzung, TOKEN, "speaker-1", kont, JETZT, text=text)) is True
+    a = fake_sitzung.aufrufe[0]
+    assert a["url"] == url and TOKEN not in a["url"]
+    assert a["kopfzeilen"]["Authorization"] == f"Bearer {TOKEN}"
+    assert a["body"] == {"device": "speaker-1", "speech": text, "language": "de-DE"}
+    assert kont.stand(JETZT) == 1
+
+
 def test_voice_monkey_grenze_stoppt(fake_sitzung):
     fake_sitzung.antworte(VM, json={"success": True})
     kont = Kontingent("voice_monkey", 200, 180, "monat")
