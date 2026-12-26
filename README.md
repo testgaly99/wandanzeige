@@ -52,7 +52,7 @@ Der Marker `netz` (ruft echte Dienste ab) gehört nie in den Standardlauf. Die T
 ## Datenquellen
 
 - OpenBoards: Abfahrtstafeln mit Echtzeit.
-- Transitous (MOTIS): Routen, Ortssuche und Abfahrten; eine Ist-Zeit gibt es nur bei echter Prognose.
+- Transitous (MOTIS): Routen, Ortssuche und Abfahrten; eine Ist-Zeit gibt es nur bei echter Prognose. Verbindungsdaten: Transitous, Quellen unter https://transitous.org/sources/ (die Anzeige nennt das ebenfalls).
 - Todoist: Aufgaben eines Projekts, nur lesen.
 - ICS-Kalender: Termine aus einer geheimen Kalenderadresse, nur lesen.
 
