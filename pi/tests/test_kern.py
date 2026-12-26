@@ -185,10 +185,9 @@ def test_kalender_15_min_todos_5_min():
     assert brauche_abruf("todos", Ansicht.DASHBOARD, vor(300), J, E)
 
 
-def test_offene_route_nur_solange_abfahrt_bevorsteht_alle_5_min():
-    assert brauche_abruf("route", Ansicht.ROUTE, vor(300), J, E, route_bevorsteht=True)
-    assert not brauche_abruf("route", Ansicht.ROUTE, vor(299), J, E, route_bevorsteht=True)
-    assert not brauche_abruf("route", Ansicht.ROUTE, None, J, E, route_bevorsteht=False)
+def test_offene_route_alle_5_min():
+    assert brauche_abruf("route", Ansicht.ROUTE, vor(300), J, E)
+    assert not brauche_abruf("route", Ansicht.ROUTE, vor(299), J, E)
 
 
 @pytest.mark.parametrize("quelle", ["abfahrten", "kalender", "todos", "route"])
@@ -246,8 +245,9 @@ def test_zeige_abfahrten_zug_und_vertrag(tmp_path, lade_fixture, anzeige_vertrag
 
 @pytest.mark.parametrize("filter, ids, chip", [
     (None, ["syn-3"], "nur Busse"),  # None: der Vertragswert aus befehl_abfahrten.json („nur Busse“)
-    ("nur Bus 999", ["syn-3"], "nur 999"), ("NUR bus 999", ["syn-3"], "nur 999"), ("nur Linie S9", ["syn-1", "syn-2"], "nur S9"),
-    ("nur S9", ["syn-1", "syn-2"], "nur S9"), ("nur Züge", ["syn-1", "syn-2"], "nur Züge")])
+    ("nur Bus 999", ["syn-3"], "nur Bus 999"), ("NUR bus 999", ["syn-3"], "nur Bus 999"), ("nur 999", ["syn-3"], "nur Bus 999"),
+    ("nur Linie S9", ["syn-1", "syn-2"], "nur Zug S9"), ("nur Zug S9", ["syn-1", "syn-2"], "nur Zug S9"), ("nur 998", [], "nur 998"),
+    ("nur S9", ["syn-1", "syn-2"], "nur Zug S9"), ("nur Züge", ["syn-1", "syn-2"], "nur Züge")])
 def test_sprachfilter_in_kanonform_findet_die_passenden(tmp_path, lade_fixture, filter, ids, chip):  # A4.4 I2
     if filter is None:
         filter = lade_fixture("vertrag/befehl_abfahrten.json")["slots"]["filter"]
@@ -678,7 +678,7 @@ def test_zaehler_werden_sofort_gespeichert_und_beim_start_geladen(tmp_path):
 
 
 def test_route_ueberlebt_neustart_vor_01_00_und_wird_um_01_00_geschlossen(tmp_path):
-    a = mit_plan(tmp_path, itin("12:17"))
+    a = mit_plan(tmp_path, itin("12:17"), einst={"ansicht_route_min": 90})  # D-107: hier zaehlt nur 01:00
     r(a.kern.frage_route(ZIEL, None, False, True, hm(0, 30)))
     r(a.kern.takt(hm(0, 59, 55)))
     assert a.kern.anzeige_daten(hm(0, 59, 56))["ansicht"] == "ROUTE"
@@ -915,7 +915,7 @@ def test_transitous_kontingent_erschoepft_hinweis_einmal_aufs_handy(tmp_path):
     r(a.kern.takt(hm(11, 57)))
     r(a.kern.takt(hm(11, 59)))
     assert [h[1] for h in a.handys()] == ["Wandanzeige", "Zeit zum Losgehen"]  # A4.4 I1: Warnung und Hinweis
-    assert "Transitous" in a.handys()[0][2] and a.handys()[1][2] == "Ohne aktuelle Daten: Geh um 12:09 los (Fahrplan)."
+    assert "Transitous" in a.handys()[0][2] and a.handys()[1][2] == "Ohne aktuelle Daten: Geh um 12:09 los (letzter Stand)."
     assert len(a.monkeys()) == 2
     d = a.kern.anzeige_daten(hm(11, 59))
     assert d["ansicht"] == "WARNUNG" and d["frische"]["veraltet"] is True and "Transitous" in d["hinweis"]
@@ -928,21 +928,21 @@ def test_verspaetung_dann_quelle_tot_zur_warnzeit_eine_losgehzeit_auf_wand_und_h
     assert a.kern.starte_route(hm(11, 30)) is True
     a.sitz.antworte(PLAN, status=500)  # zuletzt bekannt: +5, also 12:14 los; zur Warnzeit (12:02) keine Antwort
     taktet(a, hm(11, 31), hm(12, 3), 60)
-    text = "Ohne aktuelle Daten: Geh um 12:09 los (Fahrplan)."
+    text = "Ohne aktuelle Daten: Geh um 12:14 los (letzter Stand)."
     assert warnmeldungen(a) == [text]
     d = a.kern.anzeige_daten(hm(12, 3))
     anzeige_vertrag(d)
     w = d["warnung"]
-    assert (w["text"], w["losgehen"], w["plan"]["losgehen"], w["los_in_min"]) == (text, "12:09", "12:09", 6)
+    assert (w["text"], w["losgehen"], w["plan"]["losgehen"], w["los_in_min"]) == (text, "12:14", "12:14", 11)
     s9 = [(x["ab"], x["status"]) for x in w["plan"]["abschnitte"] if x["art"] != "fuss"]
-    assert s9 == [("12:17", "KEINE_PROGNOSE")] and d["frische"]["veraltet"] is True  # grau, nie wie live
+    assert s9 == [("12:22", "KEINE_PROGNOSE")] and d["frische"]["veraltet"] is True  # grau, nie wie live
 
 
 def test_quelle_tot_zur_warnzeit_warnt_nach_fahrplan(tmp_path):  # A4.4 I1
     a = route_gestartet(tmp_path)
     a.sitz.antworte(PLAN, status=500)
     r(a.kern.takt(hm(11, 57)))
-    assert [h[2] for h in a.handys()] == ["Ohne aktuelle Daten: Geh um 12:09 los (Fahrplan)."] and len(a.monkeys()) == 2
+    assert [h[2] for h in a.handys()] == ["Ohne aktuelle Daten: Geh um 12:09 los (letzter Stand)."] and len(a.monkeys()) == 2
     d = a.kern.anzeige_daten(hm(11, 57, 5))
     assert d["ansicht"] == "WARNUNG" and d["frische"]["veraltet"] is True  # grau, nie wie live
 
@@ -1069,33 +1069,102 @@ def frische_je_schritt(a, von, bis, schritt_s=30):
     return aus
 
 
-def test_route_nach_der_abfahrt_wird_nicht_mehr_abgerufen(tmp_path):  # I1; A4.4 I5 (b)
-    a = mit_plan(tmp_path, itin("12:17"))
+LANG = {"ansicht_route_min": 90}  # D-107 aus dem Weg: hier zählt nur die Abfahrt
+
+
+def test_route_bleibt_bis_5_min_nach_der_abfahrt_und_wird_abgerufen(tmp_path):  # D-102
+    a = mit_plan(tmp_path, itin("12:17"), einst=LANG)
     r(a.kern.frage_route(ZIEL, None, False, True, hm(12, 5)))  # Losgehzeit 12:09
-    taktet(a, hm(12, 5, 5), hm(12, 40), 5)
-    assert len(a.sitz.urls(PLAN)) == 1  # ab 12:10 ist der Zug nicht mehr zu erreichen: kein Abruf mehr
-    d = a.kern.anzeige_daten(hm(12, 40))
-    assert d["ansicht"] == "ROUTE" and d["frische"] == {"stand": "12:05", "veraltet": True, "text": "Fahrt vorbei"}
+    schritte = frische_je_schritt(a, hm(12, 5, 30), hm(12, 21))
+    assert {x for _, x, _ in schritte} == {"ROUTE"} and [t for t, _, f in schritte if f["veraltet"]] == []
+    assert len(a.sitz.urls(PLAN)) == 4  # 12:05, 12:10, 12:15, 12:20
+    taktet(a, hm(12, 21, 30), hm(12, 23))
+    assert a.kern.route is None and a.kern.anzeige_daten(hm(12, 23))["ansicht"] == "DASHBOARD"
+    taktet(a, hm(12, 23), hm(12, 40))
+    assert len(a.sitz.urls(PLAN)) == 4
 
 
-def test_route_vor_der_losgehzeit_nie_veraltet_danach_fahrt_vorbei(tmp_path):  # A4.4 I5 (b)
-    a = mit_plan(tmp_path, itin("12:17"), itin("12:37", trip="t2"))
-    r(a.kern.frage_route(ZIEL, hm(12, 17), False, True, hm(11, 30)))
-    schritte = frische_je_schritt(a, hm(11, 30, 30), hm(12, 30))
-    assert {x for _, x, _ in schritte} == {"ROUTE"}
-    assert [t for t, _, f in schritte if t < hm(12, 10) and f["veraltet"]] == []
-    assert {json.dumps(f) for t, _, f in schritte if t >= hm(12, 10)} == {
-        json.dumps({"stand": "12:05", "veraltet": True, "text": "Fahrt vorbei"})}  # grau bleibt (Anti-Ziel 1)
+def test_verspaetung_nach_der_losgehzeit_verschiebt_das_ende(tmp_path):  # D-102
+    a = mit_plan(tmp_path, itin("12:17"), einst=LANG)
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(12, 5)))
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:27", trip="t2"), itin("12:17", delay=6)))
+    taktet(a, hm(12, 5, 30), hm(12, 27, 30))
+    d = a.kern.anzeige_daten(hm(12, 27, 30))
+    assert d["ansicht"] == "ROUTE" and d["route"]["plan_a"]["abschnitte"][1]["ab"] == "12:23"  # derselbe Zug
+    taktet(a, hm(12, 28), hm(12, 29))
+    assert a.kern.route is None
 
 
-def test_nach_fahrt_vorbei_startet_route_starten_nichts(tmp_path):  # A4.4 R15 (Review Minor 1)
+@pytest.mark.parametrize("plan_b, status", [([itin("12:37", trip="t2", ausfall=True)], "AUSFALL"), ([], None)])
+def test_plan_b_wird_nach_der_losgehzeit_aufgefrischt(tmp_path, plan_b, status):  # Review I1
+    a = mit_plan(tmp_path, itin("12:17"), itin("12:37", trip="t2"), einst=LANG)
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(12, 5)))
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17"), *plan_b))
+    taktet(a, hm(12, 5, 30), hm(12, 17))
+    b = a.kern.anzeige_daten(hm(12, 17))["route"]["plan_b"]
+    assert (b and b["abschnitte"][1]["status"]) == status
+    assert len(a.sitz.urls(PLAN)) == 3  # keine zusätzliche Anfrage für Plan B
+
+
+def test_verspaetung_die_den_umstieg_bricht_verschiebt_trotzdem_das_ende(tmp_path):  # Review I4
+    a = mit_plan(tmp_path, itin_umstieg("12:17"), einst=LANG)
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(12, 5)))
+    neu = itin_umstieg("12:17")
+    s9 = itin("12:17", delay=10)["legs"][1]
+    neu["legs"][1] = {**s9, "to": {**neu["legs"][1]["to"], "arrival": s9["to"]["arrival"]}, "endTime": s9["endTime"]}
+    neu["legs"][2] = itin_bus("13:00", trip="tb8")["legs"][0]
+    a.sitz.antworte(PLAN, json=plan_antwort(neu))
+    schritte = frische_je_schritt(a, hm(12, 5, 30), hm(12, 27))
+    assert [t for t, _, f in schritte if f["veraltet"]] == []
+    d = a.kern.anzeige_daten(hm(12, 27))
+    assert d["ansicht"] == "ROUTE" and d["route"]["plan_a"]["abschnitte"][1]["ab"] == "12:27"
+
+
+def test_route_starten_geht_bis_zur_abfahrt_danach_nicht_mehr(tmp_path):  # I4, D-102
+    a = mit_plan(tmp_path, itin("12:17"), einst=LANG)
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(12, 5)))
+    assert a.kern.starte_route(hm(12, 18)) is False and a.kern.fahrten == []
+    assert a.kern.starte_route(hm(12, 12)) is True
+
+
+# --- D-107 Ablaufzeiten -------------------------------------------------------
+def test_abfahrten_laufen_nach_25_min_ab_neuer_befehl_setzt_die_uhr_neu(tmp_path, lade_fixture):
+    a = Aufbau(tmp_path)
+    a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
+    r(a.kern.zeige_abfahrten(None, hm(7, 0)))
+    r(a.kern.takt(hm(7, 24)))
+    assert a.kern.abfahrten_offen is True
+    r(a.kern.zeige_abfahrten("bus", hm(7, 24)))
+    r(a.kern.takt(hm(7, 48)))
+    assert a.kern.abfahrten_offen is True
+    r(a.kern.takt(hm(7, 50)))
+    assert a.kern.abfahrten_offen is False and a.kern.anzeige_daten(hm(7, 50))["ansicht"] == "DASHBOARD"
+
+
+def test_offene_route_laeuft_nach_10_min_ab_auch_nach_neustart(tmp_path):
     a = mit_plan(tmp_path, itin("12:17"))
-    r(a.kern.frage_route(ZIEL, None, False, True, hm(12, 5)))  # Losgehzeit 12:09
-    taktet(a, hm(12, 5, 30), hm(12, 10), 30)
-    assert a.kern.anzeige_daten(hm(12, 10))["frische"]["text"] == "Fahrt vorbei"
-    assert a.kern.starte_route(hm(12, 10)) is False and a.kern.fahrten == []
-    taktet(a, hm(12, 10, 30), hm(12, 20), 30)
-    assert a.handys() == [] and a.monkeys() == []  # kein „los in 0 Min.“ auf vier Kanälen
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
+    r(a.kern.takt(hm(11, 39)))
+    assert a.kern.route is not None
+    a.neustart()  # der Stempel kommt aus zustand.json
+    r(a.kern.takt(hm(11, 39, 30)))
+    assert a.kern.route is not None
+    r(a.kern.takt(hm(11, 41)))
+    assert a.kern.route is None
+    assert json.loads(a.pfad.read_text(encoding="utf-8"))["route_seit"] is None
+
+
+def test_alte_zustandsdatei_ohne_stempel_zaehlt_ab_dem_start(tmp_path):
+    a = mit_plan(tmp_path, itin("12:17"), einst={"route_nach_abfahrt_min": 60})
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
+    z = json.loads(a.pfad.read_text(encoding="utf-8"))
+    del z["route_seit"]
+    a.pfad.write_text(json.dumps(z), encoding="utf-8")
+    a.neustart()
+    r(a.kern.takt(hm(11, 50)))
+    assert a.kern.route is not None
+    r(a.kern.takt(hm(12, 1)))
+    assert a.kern.route is None
 
 
 def test_warnansicht_ohne_stoerung_nie_veraltet_bei_echter_stoerung_schon(tmp_path):  # A4.4 I5 (a), N3
@@ -1255,8 +1324,8 @@ def _bus_faellt_aus():
 
 
 @pytest.mark.parametrize("antwort,grund", [
-    (lambda: plan_antwort(_bus_faellt_aus()), "Der Bus 999 um 12:45 fällt aus."),
-    (lambda: plan_antwort(itin("12:37", trip="t2", ausfall=True)), "Die S9 um 12:17 wird nicht mehr angeboten."),
+    (lambda: plan_antwort(_bus_faellt_aus()), "Der Bus 999 um 12:45 fällt aus. Es gibt gerade keine Ersatzverbindung."),
+    (lambda: plan_antwort(itin("12:37", trip="t2", ausfall=True)), "Die Verbindung wird nicht mehr angeboten. Alternative selbst prüfen."),
 ], ids=["spaetere_fahrt_faellt_aus", "nicht_mehr_angeboten"])
 def test_plan_a_geplatzt_erste_fahrt_faehrt_trotzdem_kein_countdown(tmp_path, anzeige_vertrag, antwort, grund):  # R28
     a = mit_plan(tmp_path, itin_umstieg("12:17"))
@@ -1267,9 +1336,10 @@ def test_plan_a_geplatzt_erste_fahrt_faehrt_trotzdem_kein_countdown(tmp_path, an
     d = a.kern.anzeige_daten(hm(11, 58))
     anzeige_vertrag(d)
     w = d["warnung"]
-    assert w["text"] == f"{grund} Es gibt gerade keine Ersatzverbindung."  # Band-Text aus `warntexte`
+    assert w["text"] == grund  # Band-Text aus `warntexte`
+    assert w["grund"] == ("ausfall" if "fällt aus" in grund else "weg")
     assert (w["keine_verbindung"], w["los_in_min"], w["losgehen"], w["plan_b_aktiv"]) == (True, None, None, False)
-    assert w["plan"]["abschnitte"][1]["status"] == "PUENKTLICH"  # die S9 selbst fährt
+    assert w["plan"]["abschnitte"][1]["status"] == ("PUENKTLICH" if w["grund"] == "ausfall" else "KEINE_PROGNOSE")  # R9
 
 
 def test_danach_zeile_ohne_verbindung_nennt_keine_minuten(tmp_path, anzeige_vertrag):  # R30 I1
@@ -1355,7 +1425,7 @@ def test_einstellungen_speichern_in_der_luecke_meldet_nicht_doppelt(tmp_path):  
     r(a.kern.speichere_einstellungen({"feste_fahrten": [LUECKE_FEST]}))  # die gemeldete Fahrt bleibt stehen
     taktet(a, hm(6, 27, 30), hm(6, 40), 60)
     assert warnmeldungen(a) == ["Keine Verbindungsdaten, bitte selbst prüfen.",
-                                "Ohne aktuelle Daten: Geh um 06:40 los (Fahrplan)."]
+                                "Ohne aktuelle Daten: Geh um 06:40 los (letzter Stand)."]
 
 
 def test_frischer_pi_zeigt_den_qr_code_bis_das_passwort_gesetzt_ist(tmp_path, anzeige_vertrag):  # R19 c
@@ -1614,3 +1684,70 @@ def test_pixoo_token_geht_ans_geraet_aber_nicht_in_zustand_json(tmp_path):
     assert {x["body"].get("DeviceToken") for x in a.sitz.urls("http://192.168.1.50")} == {"test-pixoo-token"}
     text = a.pfad.read_text(encoding="utf-8")
     assert "fahrten" in text and "token" not in text
+
+
+def test_grund_anschluss_in_der_anzeige(tmp_path, anzeige_vertrag):  # D-115
+    a = mit_plan(tmp_path, itin_umstieg("12:17"))
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
+    assert a.kern.starte_route(hm(11, 30)) is True
+    d = itin_umstieg("12:17")
+    d["legs"][1]["to"]["arrival"] = d["legs"][1]["endTime"] = hm(12, 50).isoformat()  # Bus 999 um 12:45 ist weg
+    a.sitz.antworte(PLAN, json=plan_antwort(d))
+    taktet(a, hm(11, 30, 30), hm(11, 58), 60)
+    d = a.kern.anzeige_daten(hm(11, 58))
+    anzeige_vertrag(d)
+    w = d["warnung"]
+    assert (w["keine_verbindung"], w["grund"]) == (True, "anschluss")
+    assert w["text"] == "Der Anschluss in Umsteigehausen ist weg. Alternative selbst prüfen."
+
+
+def test_erholung_titel_ansage_und_prioritaet(tmp_path):  # D-114
+    a = route_gestartet(tmp_path)
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True)))
+    taktet(a, hm(11, 30, 30), hm(11, 58), 60)
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17")))
+    vorher = len(a.monkeys())
+    taktet(a, hm(11, 59), hm(12, 8))
+    assert [h[1] for h in a.handys()][-1] == "Verbindung klappt wieder" and a.handys()[-1][3] is True
+    assert len(a.monkeys()) == vorher + 2
+
+
+def test_nicht_mehr_angeboten_zeigt_nie_puenktlich_oder_verspaetet(tmp_path, anzeige_vertrag):  # HA-K-R9, D-06
+    a = route_gestartet(tmp_path)  # S9 12:17, zuletzt mit Prognose
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:37", trip="t2", ausfall=True)))  # t1 fehlt, kein Plan B
+    taktet(a, hm(11, 30, 30), hm(11, 58), 60)
+    d = a.kern.anzeige_daten(hm(11, 58))
+    anzeige_vertrag(d)
+    w = d["warnung"]
+    assert w["grund"] == "weg"
+    assert {x["status"] for x in w["plan"]["abschnitte"]} == {"KEINE_PROGNOSE"}
+
+
+def test_verschwundener_plan_b_nach_ausfall_zeigt_nie_puenktlich(tmp_path, anzeige_vertrag):  # Review I2 a
+    a = route_gestartet(tmp_path)  # S9 12:17, Plan B 12:37
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True), itin("12:37", trip="t2")))
+    taktet(a, hm(11, 30, 30), hm(11, 40), 60)  # Plan B gilt schon vor der Warnzeit
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17", ausfall=True)))
+    taktet(a, hm(11, 41), hm(12, 18), 60)
+    d = a.kern.anzeige_daten(hm(12, 18))
+    anzeige_vertrag(d)
+    assert d["warnung"]["grund"] == "ausfall"
+    assert {x["status"] for x in d["warnung"]["plan"]["abschnitte"]} == {"KEINE_PROGNOSE"}
+
+
+def test_verschwundene_fahrt_nach_anschluss_weg_zeigt_nie_puenktlich(tmp_path, anzeige_vertrag):  # Review I2 b
+    a = mit_plan(tmp_path, itin_umstieg("12:17"))
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
+    assert a.kern.starte_route(hm(11, 30)) is True
+    knapp = itin_umstieg("12:17")
+    s9 = itin("12:17", delay=10)["legs"][1]
+    knapp["legs"][1] = {**s9, "to": {**knapp["legs"][1]["to"], "arrival": s9["to"]["arrival"]}, "endTime": s9["endTime"]}
+    a.sitz.antworte(PLAN, json=plan_antwort(knapp))
+    taktet(a, hm(11, 30, 30), hm(12, 10), 60)
+    assert a.kern.anzeige_daten(hm(12, 10))["warnung"]["grund"] == "anschluss"
+    a.sitz.antworte(PLAN, json=plan_antwort(itin("13:30", trip="t9", ausfall=True)))
+    taktet(a, hm(12, 11), hm(12, 18), 60)
+    d = a.kern.anzeige_daten(hm(12, 18))
+    anzeige_vertrag(d)
+    assert d["warnung"]["grund"] == "anschluss"
+    assert {x["status"] for x in d["warnung"]["plan"]["abschnitte"]} == {"KEINE_PROGNOSE"}

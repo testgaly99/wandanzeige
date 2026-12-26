@@ -102,7 +102,7 @@ def _z9_zeigt(bild, text, x=1):
 
 
 @pytest.mark.parametrize("ansicht,frische,hinweis,erwartet", [
-    ("abfahrten", "Fahrt vorbei", None, "FAHRT VORBEI"),
+    ("abfahrten", "Pause bis morgen", None, "PAUSE BIS MORGEN"),
     ("abfahrten", "Keine Verbindung seit 7:05, Daten veraltet", None, "KEINE VERBINDUNG"),
     ("abfahrten", None, None, "DATEN VERALTET"),
     ("abfahrten", None, "Kurz", "DATEN VERALTET"),                      # Datenfrische vor Hinweis

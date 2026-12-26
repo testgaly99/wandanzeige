@@ -95,7 +95,7 @@ class UeberwachteFahrt:
 
 @dataclass(frozen=True)
 class Ereignis:
-    art: Literal["WARNUNG_START", "VERSPAETUNG", "PLAN_B", "KEINE_VERBINDUNG", "ENDE"]
+    art: Literal["WARNUNG_START", "VERSPAETUNG", "ERHOLUNG", "PLAN_B", "KEINE_VERBINDUNG", "ENDE"]
     text: str
 
 
@@ -156,6 +156,11 @@ def naechste_abfrage(f: UeberwachteFahrt, jetzt: datetime, vorlauf_min: int = 20
 
 def umstieg_platzt(v: Verbindung) -> bool:
     """True, wenn Ankunft (live) plus Fußwege zwischen zwei Fahrten nach der Abfahrt (live) der nächsten liegt."""
+    return _verpasst(v) is not None
+
+
+def _verpasst(v: Verbindung) -> Optional[Abschnitt]:
+    """Die erste Fahrt, die man wegen des Umstiegs nicht mehr erreicht."""
     t = None  # Zeitpunkt, ab dem man am Umstiegsort bereit ist
     for a in v.abschnitte:
         if a.art == "fuss":
@@ -163,9 +168,9 @@ def umstieg_platzt(v: Verbindung) -> bool:
                 t = max(t, _u(a.ab_soll)) + (_u(a.an_soll) - _u(a.ab_soll))
             continue
         if t is not None and t > _u(_ab(a)):
-            return True
+            return a
         t = _u(_an(a))
-    return False
+    return None
 
 
 def _kaputt(v: Verbindung) -> bool:
@@ -237,9 +242,26 @@ def _weiter_text(v: Verbindung, j: datetime, unterwegs: bool, e: dict) -> str:
 # PLAN_B_OFFEN:<json [grund, fahrten von Plan A]>, PLAN_B:<fahrten>,
 # KEINE_VERBINDUNG (Zustand: zuletzt gemeldet war „keine Verbindung“; weg bei Erholung oder PLAN_B),
 # HEIL1 (nach KEINE_VERBINDUNG einmal heil; weg bei jeder nicht heilen Antwort),
-# KV_GEMELDET („Keine Verbindungsdaten“ ohne je erhaltene Verbindung gemeldet; bleibt, A4.4-R18 b)
+# KV_GEMELDET („Keine Verbindungsdaten“ ohne je erhaltene Verbindung gemeldet; bleibt, A4.4-R18 b),
+# KV_GRUND:<ausfall|anschluss|weg> (Grund der letzten KEINE_VERBINDUNG-Meldung, D-115; liest der Kern)
 def _marken(f: UeberwachteFahrt, praefix: str) -> set[str]:
     return {k for k in f.gemeldet if k.startswith(praefix)}
+
+
+def _setze_kv(f: UeberwachteFahrt, art: Optional[str]) -> None:
+    f.gemeldet -= _marken(f, "KV_GRUND:")
+    if art:
+        f.gemeldet.add("KV_GRUND:" + art)
+
+
+def _kv(satz: str, v: Verbindung) -> tuple[str, str]:
+    """(Art, Satz) für KEINE_VERBINDUNG aus dem Grund-Satz von `_grund` (auch aus PLAN_B_OFFEN)."""
+    if satz.endswith("fällt aus."):
+        return "ausfall", satz
+    if satz.endswith("wird nicht mehr angeboten."):
+        return "weg", "Die Verbindung wird nicht mehr angeboten."
+    a = _verpasst(v)
+    return "anschluss", f"Der Anschluss in {a.von} ist weg." if a else "Der Anschluss ist weg."
 
 
 def _setze_los(f: UeberwachteFahrt, v: Verbindung, e: dict) -> None:
@@ -307,7 +329,8 @@ def bewerte(f: UeberwachteFahrt, neu: list[Verbindung], jetzt: datetime, e: dict
     `neu` muss die restlichen Fahrten abdecken: vor der ersten Abfahrt die ganze Verbindung,
     danach ab dem Umstiegsort. Eine noch nicht abgefahrene Fahrt, die in `neu` fehlt, gilt erst als
     geplatzt, wenn sie in zwei Antworten in Folge fehlt. Leeres `neu` (Quelle ohne Antwort) zählt
-    nicht als Antwort; es ergibt nur ENDE oder, zur Warnzeit ohne bisherige Warnung, die Warnung nach Fahrplan
+    nicht als Antwort; es ergibt nur ENDE oder, zur Warnzeit ohne bisherige Warnung, die Warnung nach letztem
+    Stand (ohne Ist-Zeit: nach Fahrplan)
     (bei bekanntem Ausfall oder Plan B diesen, siehe `_ohne_daten`).
     Vor der Warnzeit gibt es nie ein Ereignis. Ist Plan A schon vorher geplatzt, folgt die Fahrt
     sofort Plan B (auch das Abfrageraster), und zu dessen Warnzeit kommt PLAN_B statt WARNUNG_START.
@@ -324,6 +347,7 @@ def bewerte(f: UeberwachteFahrt, neu: list[Verbindung], jetzt: datetime, e: dict
         f.verbindung = (_nach_ankunft(neu, wunsch) if f.ankunft
                         else min(neu, key=lambda c: abs(_u(_ab(_fahrten(c)[0])) - wunsch)))
         f.gemeldet.discard("KEINE_VERBINDUNG")  # „keine Verbindungsdaten“ ist erledigt, es folgt die normale Warnung
+        _setze_kv(f, None)
     alt = f.verbindung
     treffer = _finde(alt, neu, jetzt)
     if treffer is not None:
@@ -366,9 +390,10 @@ def bewerte(f: UeberwachteFahrt, neu: list[Verbindung], jetzt: datetime, e: dict
             f.gemeldet.add("HEIL1")
             return []
         f.gemeldet -= {"KEINE_VERBINDUNG", "HEIL1"}
+        _setze_kv(f, None)
         if not unterwegs:
             _setze_los(f, v, e)
-        return [Ereignis("VERSPAETUNG", f"Die Verbindung klappt wieder: {_weiter_text(v, j, unterwegs, e)}")]
+        return [Ereignis("ERHOLUNG", f"Die Verbindung klappt wieder: {_weiter_text(v, j, unterwegs, e)}")]
     if unterwegs or not _los_geaendert(f, v, e):
         return []
     _setze_los(f, v, e)
@@ -376,8 +401,8 @@ def bewerte(f: UeberwachteFahrt, neu: list[Verbindung], jetzt: datetime, e: dict
 
 
 def _ohne_daten(f: UeberwachteFahrt, j: datetime, e: dict) -> list[Ereignis]:
-    """Keine Antwort der Quelle (Ausfall, Kontingent leer): zur Warnzeit trotzdem warnen, nach Fahrplan (I1, Design §10).
-    Gemeldet wird die Fahrplan-Losgehzeit; liefert die Quelle später eine andere, kommt sie als Änderung.
+    """Keine Antwort der Quelle (Ausfall, Kontingent leer): zur Warnzeit trotzdem warnen (I1, Design §10).
+    Gerechnet wird mit den zuletzt bekannten Zeiten (D-112); liefert die Quelle später andere, kommt die Änderung.
     Ein bekannter Zustand geht dem Fahrplan vor (R18 a): ein geplatzter Plan A ohne Plan B kommt als Ausfall,
     ein schon feststehender Plan B (PLAN_B_OFFEN) wird gemeldet wie mit Daten."""
     erste, letzte = _anker(f)
@@ -387,6 +412,7 @@ def _ohne_daten(f: UeberwachteFahrt, j: datetime, e: dict) -> list[Ereignis]:
         if "KEINE_VERBINDUNG" in f.gemeldet or not letzte - timedelta(minutes=e["warnvorlauf_min"]) <= j < letzte:
             return []
         f.gemeldet |= {"KEINE_VERBINDUNG", "KV_GEMELDET"}
+        _setze_kv(f, "weg")
         return [Ereignis("KEINE_VERBINDUNG", "Keine Verbindungsdaten, bitte selbst prüfen.")]
     if "WARNUNG_START" in f.gemeldet or not _u(warnzeit(f, e)) <= j < erste:
         return []
@@ -394,21 +420,22 @@ def _ohne_daten(f: UeberwachteFahrt, j: datetime, e: dict) -> list[Ereignis]:
     if v is not None and _kaputt(v):  # bekannter Ausfall ohne Plan B: nie „geh los“, die Wand bleibt bei AUSFALL (R18 a)
         f.gemeldet -= _marken(f, "PLAN_B_OFFEN:")
         f.gemeldet |= {"KEINE_VERBINDUNG", "WARNUNG_START"}  # wie in _ersatz: nach der Erholung kommt ein Plan B
-        grund = offen[0] if offen else _grund(v, v, set())
+        art, satz = _kv(offen[0] if offen else _grund(v, v, set()), v)
+        _setze_kv(f, art)
         return [Ereignis("KEINE_VERBINDUNG",
-                         f"{grund} Gerade keine aktuellen Daten für eine Alternative, bitte selbst prüfen.")]
+                         f"{satz} Gerade keine aktuellen Daten für eine Alternative, bitte selbst prüfen.")]
     if offen is not None:  # Plan B stand vor der Störung fest: melden wie sonst, mit Hinweis (R18 a)
         return [replace(x, text=f"{x.text} Gerade keine aktuellen Daten, bitte selbst prüfen.")
                 for x in _melde_plan_b(f, v, *offen, "UNTERWEGS" in f.gemeldet, e)]
     f.gemeldet.add("WARNUNG_START")
-    if f.verbindung is not None:  # eine Zeit für alles (R15): die Wand zeigt dieselbe Fahrplanzeit, „keine Prognose“
-        f.verbindung = Verbindung(tuple(replace(a, ab_ist=None, an_ist=None, echtzeit=False)
-                                        for a in f.verbindung.abschnitte))
-    ab = f.zeit if f.verbindung is None else _fahrten(f.verbindung)[0].ab_soll
+    if f.verbindung is not None:  # D-112: letzte Ist-Zeiten behalten, aber „keine Prognose“ (D-06)
+        f.verbindung = Verbindung(tuple(replace(a, echtzeit=False) for a in f.verbindung.abschnitte))
+    ab = f.zeit if f.verbindung is None else _ab(_fahrten(f.verbindung)[0])
     los = _u(ab) - timedelta(minutes=e["fussweg_min"])
     f.gemeldet -= _marken(f, "LOS:")
     f.gemeldet.add(f"LOS:{los.isoformat()}|ohne")
-    return [Ereignis("WARNUNG_START", f"Ohne aktuelle Daten: Geh um {_hm(los)} los (Fahrplan).")]
+    ist = f.verbindung is not None and _fahrten(f.verbindung)[0].ab_ist  # R11
+    return [Ereignis("WARNUNG_START", f"Ohne aktuelle Daten: Geh um {_hm(los)} los ({'letzter Stand' if ist else 'Fahrplan'}).")]
 
 
 def _melde_plan_b(f, b, grund, alte, unterwegs, e) -> list[Ereignis]:
@@ -416,6 +443,7 @@ def _melde_plan_b(f, b, grund, alte, unterwegs, e) -> list[Ereignis]:
     if key in f.gemeldet:
         return []
     f.gemeldet -= _marken(f, "PLAN_B_OFFEN:") | {"KEINE_VERBINDUNG"}
+    _setze_kv(f, None)
     f.gemeldet |= {key, "WARNUNG_START"}
     if not unterwegs:
         _setze_los(f, b, e)
@@ -455,7 +483,10 @@ def _ersatz(f, alt, treffer, neu, jetzt, e, unterwegs, weg) -> list[Ereignis]:
             return []
         f.gemeldet -= _marken(f, "PLAN_B_OFFEN:")
         f.gemeldet |= {"KEINE_VERBINDUNG", "WARNUNG_START"}
-        return [Ereignis("KEINE_VERBINDUNG", f"{offen[0]} Es gibt gerade keine Ersatzverbindung.")]
+        art, satz = _kv(offen[0], basis)
+        _setze_kv(f, art)
+        rest = "Es gibt gerade keine Ersatzverbindung." if art == "ausfall" else "Alternative selbst prüfen."
+        return [Ereignis("KEINE_VERBINDUNG", f"{satz} {rest}")]
     f.verbindung = b  # ab jetzt wird Plan B verfolgt, auch vom Abfrageraster
     if not gewarnt and j < _u(warnzeit(f, e)):
         f.gemeldet -= _marken(f, "PLAN_B_OFFEN:")

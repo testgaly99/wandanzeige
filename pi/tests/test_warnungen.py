@@ -215,7 +215,7 @@ def test_keine_verbindung_bei_wechselnder_verspaetung_nur_einmal():
     # Anschluss klappt wieder (+2): die Erholung kommt bestätigt, mit der zweiten heilen Antwort
     assert bewerte(f, [Verbindung((S9(ist=2), BUS(T(12, 45))))], T(12, 12), e) == []
     assert bewerte(f, [Verbindung((S9(ist=2), BUS(T(12, 45))))], T(12, 13), e) == [Ereignis(
-        "VERSPAETUNG", "Die Verbindung klappt wieder: Geh um 12:11 los, die S9 fährt um 12:19 (statt 12:17, +2).")]
+        "ERHOLUNG", "Die Verbindung klappt wieder: Geh um 12:11 los, die S9 fährt um 12:19 (statt 12:17, +2).")]
     # platzt erneut: wird wieder gemeldet
     ev = bewerte(f, [Verbindung((S9(ist=6), BUS(T(12, 45))))], T(12, 14), e)
     assert [x.art for x in ev] == ["KEINE_VERBINDUNG"]
@@ -230,15 +230,15 @@ def test_nach_keine_verbindung_erholung_und_erneutes_platzen_werden_gemeldet():
     schritte = [(0, T(11, 57)), (6, T(12, 1)), (1, T(12, 3)), (1, T(12, 5)), (6, T(12, 7)), (1, T(12, 9)),
                 (1, T(12, 11))]
     arten = [[x.art for x in bewerte(f, [plan(p)], j, e)] for p, j in schritte]
-    assert arten == [["WARNUNG_START"], ["KEINE_VERBINDUNG"], [], ["VERSPAETUNG"], ["KEINE_VERBINDUNG"], [],
-                     ["VERSPAETUNG"]]
+    assert arten == [["WARNUNG_START"], ["KEINE_VERBINDUNG"], [], ["ERHOLUNG"], ["KEINE_VERBINDUNG"], [],
+                     ["ERHOLUNG"]]
     # Bus-Ausfall zurückgenommen, Losgehzeit gleich: die Erholung kommt trotzdem (bestätigt)
     g = fahrt(plan(0))
     bewerte(g, [plan(0)], T(11, 57), e)
     assert [x.art for x in bewerte(g, [plan(0, bus_aus=True)], T(12, 1), e)] == ["KEINE_VERBINDUNG"]
     assert bewerte(g, [plan(0)], T(12, 3), e) == []
     assert bewerte(g, [plan(0)], T(12, 5), e) == [Ereignis(
-        "VERSPAETUNG", "Die Verbindung klappt wieder: Geh um 12:09 los, die S9 fährt um 12:17.")]
+        "ERHOLUNG", "Die Verbindung klappt wieder: Geh um 12:09 los, die S9 fährt um 12:17.")]
 
 
 def test_flattern_ergibt_eine_keine_verbindung_und_keine_erholung():
@@ -250,7 +250,7 @@ def test_flattern_ergibt_eine_keine_verbindung_und_keine_erholung():
         plus, n = 4 + n % 2, n + 1
         arten += [x.art for x in bewerte(f, [Verbindung((S9(ist=plus), BUS(T(12, 45))))], j, e)]
         assert n < 80
-    assert arten.count("KEINE_VERBINDUNG") == 1 and "VERSPAETUNG" not in arten, arten
+    assert arten.count("KEINE_VERBINDUNG") == 1 and "ERHOLUNG" not in arten, arten
     assert arten[-1] == "ENDE"
 
 
@@ -268,7 +268,7 @@ def test_erholung_erst_nach_zwei_heilen_antworten_in_folge():
     assert bewerte(f, [], T(12, 8), e) == []  # leere Antwort zählt nicht
     f = UeberwachteFahrt.aus_dict(json.loads(json.dumps(f.als_dict())))  # Neustart
     ev = bewerte(f, [plan(1)], T(12, 9), e)  # heil 2: genau jetzt die Erholung
-    assert [x.art for x in ev] == ["VERSPAETUNG"] and ev[0].text.startswith("Die Verbindung klappt wieder:")
+    assert [x.art for x in ev] == ["ERHOLUNG"] and ev[0].text.startswith("Die Verbindung klappt wieder:")
     assert bewerte(f, [plan(1)], T(12, 11), e) == []
 
 
@@ -283,7 +283,7 @@ def test_unterwegs_antwort_ab_umstiegsort_keine_verbindung_nicht_doppelt():
     assert [naechste_abfrage(f, j) for j in (T(12, 35), T(12, 37), T(12, 50))] == [T(12, 40), T(12, 40), None]
     assert bewerte(f, [bus_ok], T(12, 40), e) == []  # erste heile Antwort: noch nicht bestätigt
     assert bewerte(f, [bus_ok], T(12, 45), e) == [Ereignis(
-        "VERSPAETUNG", "Die Verbindung klappt wieder: In Beispielstadt nimm den Bus 999 um 12:50 nach Testdorf.")]
+        "ERHOLUNG", "Die Verbindung klappt wieder: In Beispielstadt nimm den Bus 999 um 12:50 nach Testdorf.")]
     assert [x.art for x in bewerte(f, [bus_aus], T(12, 47), e)] == ["KEINE_VERBINDUNG"]
 
 
@@ -358,16 +358,18 @@ def test_leere_antwort_zur_warnzeit_ergibt_warnung_ohne_aktuelle_daten():  # A4.
     e, v = E(), Verbindung((S9(ist=0),))
     f = fahrt(v)
     assert bewerte(f, [], T(11, 56), e) == []  # vor der Warnzeit nichts
-    assert bewerte(f, [], T(11, 57), e) == [Ereignis("WARNUNG_START", "Ohne aktuelle Daten: Geh um 12:09 los (Fahrplan).")]
+    assert bewerte(f, [], T(11, 57), e) == [Ereignis("WARNUNG_START", "Ohne aktuelle Daten: Geh um 12:09 los (letzter Stand).")]
     assert bewerte(f, [], T(11, 59), e) == []  # nicht doppelt
     assert bewerte(f, [v], T(12, 1), e) == []  # Daten wieder da, gleiche Losgehzeit: nichts Neues
     ev = bewerte(f, [Verbindung((S9(ist=5),))], T(12, 3), e)
     assert [x.art for x in ev] == ["VERSPAETUNG"] and "Geh um 12:14 los" in ev[0].text
-    g = fahrt(Verbindung((S9(ist=5),)))  # zuletzt bekannt: +5; ohne aktuelle Daten gilt der Fahrplan
-    assert bewerte(g, [], T(12, 2), e)[0].text == "Ohne aktuelle Daten: Geh um 12:09 los (Fahrplan)."
-    a = g.verbindung.abschnitte[0]  # eine Zeit für alles (R15): die Wand liest die Soll-Kopie
-    assert (a.ab_soll, a.ab_ist, a.an_ist, a.echtzeit) == (T(12, 17), None, None, False)
-    assert bewerte(g, [Verbindung((S9(ist=5),))], T(12, 4), e)[0].text.startswith("Änderung: Geh um 12:14 los")
+    g = fahrt(Verbindung((S9(ist=5),)))  # zuletzt bekannt: +5, die Ist-Zeiten bleiben (D-112)
+    assert bewerte(g, [], T(12, 2), e)[0].text == "Ohne aktuelle Daten: Geh um 12:14 los (letzter Stand)."
+    a = g.verbindung.abschnitte[0]  # eine Zeit für alles (R15), aber ohne Prognose (D-06)
+    assert (a.ab_soll, a.ab_ist, a.an_ist, a.echtzeit) == (T(12, 17), T(12, 22), T(12, 46), False)
+    assert bewerte(g, [], T(12, 18), e) == []  # Soll vorbei, Ist noch nicht: kein ENDE
+    assert bewerte(g, [Verbindung((S9(ist=5),))], T(12, 19), e) == []  # gleiche Losgehzeit: nichts Neues
+    assert [x.art for x in bewerte(g, [], T(12, 22), e)] == ["ENDE"]
     h = fahrt(Verbindung((S9(ist=0), BUS())))
     assert bewerte(h, [], T(12, 20), e) == []  # nach der ersten Abfahrt keine Warnung für Vergangenes
 
@@ -697,3 +699,51 @@ def test_unterwegs_nach_neustart_mit_epoche_ist_schnell():
     assert time.perf_counter() - start < 0.5
     l = T(12, 50)
     assert p is not None and p <= datetime(2000, 1, 1, 0, 5, tzinfo=UTC) and (l - p) % timedelta(minutes=5) == timedelta(0)
+
+
+# --- D-114 Erholung, D-115 Gründe -------------------------------------------------------------
+def test_erholung_auf_lampen_und_ansage_unterwegs_nur_bildschirm_und_handy():
+    e, k, j = E(), kont(), T(12, 0)
+    ev = Ereignis("ERHOLUNG", "x")
+    assert kanaele(ev, e, k, j) == {"bildschirm", "handy", "lampen", "ansage"}
+    assert kanaele(ev, e, k, j, unterwegs=True) == {"bildschirm", "handy"}
+
+
+def kv_grund(f):
+    return [k for k in f.gemeldet if k.startswith("KV_GRUND:")]
+
+
+def test_grund_ausfall_anschluss_weg_mit_marke_und_text():
+    e = E()
+    a = Verbindung((S9(ist=0, ausfall=True),))
+    f = fahrt(a)
+    assert bewerte(f, [a], T(12, 0), e) == [Ereignis(
+        "KEINE_VERBINDUNG", "Die S9 um 12:17 fällt aus. Es gibt gerade keine Ersatzverbindung.")]
+    assert kv_grund(f) == ["KV_GRUND:ausfall"]
+
+    knapp = Verbindung((S9(ist=6), BUS(T(12, 45))))
+    f = fahrt(Verbindung((S9(ist=0), BUS(T(12, 45)))))
+    assert bewerte(f, [knapp], T(12, 4), e) == [Ereignis(
+        "KEINE_VERBINDUNG", "Der Anschluss in Beispielstadt ist weg. Alternative selbst prüfen.")]
+    assert kv_grund(f) == ["KV_GRUND:anschluss"]
+    heil = Verbindung((S9(ist=0), BUS(T(12, 45))))
+    bewerte(f, [heil], T(12, 6), e)
+    assert [x.art for x in bewerte(f, [heil], T(12, 8), e)] == ["ERHOLUNG"] and kv_grund(f) == []
+
+    andere = Verbindung((A("bus", "998", "Musterhausen", "Testdorf", T(11, 0), T(11, 30), ist=0),))
+    f = fahrt(Verbindung((S9(ist=0),)))
+    bewerte(f, [andere], T(12, 0), e)
+    assert bewerte(f, [andere], T(12, 2), e) == [Ereignis(
+        "KEINE_VERBINDUNG", "Die Verbindung wird nicht mehr angeboten. Alternative selbst prüfen.")]
+    assert kv_grund(f) == ["KV_GRUND:weg"]
+
+
+def test_grund_anschluss_ohne_daten_zur_warnzeit():
+    e = E()
+    knapp = Verbindung((S9(ist=6), BUS(T(12, 45))))
+    f = fahrt(Verbindung((S9(ist=0), BUS(T(12, 45)))))
+    assert bewerte(f, [knapp], T(11, 30), e) == []
+    assert bewerte(f, [], T(12, 3), e) == [Ereignis(
+        "KEINE_VERBINDUNG", "Der Anschluss in Beispielstadt ist weg. "
+                            "Gerade keine aktuellen Daten für eine Alternative, bitte selbst prüfen.")]
+    assert kv_grund(f) == ["KV_GRUND:anschluss"]

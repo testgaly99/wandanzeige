@@ -214,10 +214,8 @@ def test_routenabfragen_und_kontingente_bleiben_unter_den_grenzen(tage, tag):
 
 
 def falsch_veraltet(proben):
-    """I5: ohne Störung nie „veraltet“ in WARNUNG oder ROUTE. Erlaubt ist nur „Fahrt vorbei“ (Route nicht mehr erreichbar,
-    die alten Statustexte bleiben grau)."""
-    return [(p.u, p.ansicht, p.frische) for p in proben if p.frische and p.frische["veraltet"]
-            and not (p.ansicht is ROUTE and p.frische["text"] == "Fahrt vorbei")]
+    """I5: ohne Störung nie „veraltet“ in WARNUNG oder ROUTE."""
+    return [(p.u, p.ansicht, p.frische) for p in proben if p.frische and p.frische["veraltet"]]
 
 
 @pytest.mark.parametrize("tag", list(ERWARTUNG))
@@ -225,16 +223,39 @@ def test_ohne_stoerung_nie_veraltet_in_warnung_oder_route(tage, tag):  # A4.4 I5
     assert [p for p in tage[tag].proben if p.ansicht is WARN] and falsch_veraltet(tage[tag].proben) == []
 
 
-def test_offene_route_frisch_bis_zur_losgehzeit_dann_fahrt_vorbei(tmp_path):  # A4.4 I5 (b), I4
+def test_route_nie_laenger_als_5_min_nach_abfahrt_und_abfahrten_nie_laenger_als_25_min(tmp_path):  # D-102, D-107
     route_ziel = Ort(**ziel("Musterhausen West", "w"))
+
+    async def befehle(s, j):
+        s.kern.einstellungen["ansicht_route_min"] = 90  # hier zählt nur die Abfahrt
+        await s.kern.zeige_abfahrten(None, j)
+        await s.kern.frage_route(route_ziel, None, False, True, j)
+
     sim = tageslauf(tmp_path, WERKTAG, "route", bis=u(WERKTAG, 12, 0), start=datetime(2027, 3, 1, 11, 0, tzinfo=BERLIN),
-                    aktionen={u(WERKTAG, 11, 0): lambda s, j: s.kern.frage_route(route_ziel, None, False, True, j)})
-    route = [p for p in sim.proben if p.ansicht is ROUTE]
-    assert len(route) == len(sim.proben) and falsch_veraltet(sim.proben) == []
-    vorbei = [p.u for p in route if p.frische["text"] == "Fahrt vorbei"]
-    assert vorbei and vorbei[0] == u(WERKTAG, 11, 20)  # 11:07 ist um 11:00 nicht erreichbar: Plan A 11:27, los 11:19
-    assert all(p.frische["text"] == "Fahrt vorbei" for p in route if p.u >= vorbei[0])
-    assert sim.q.plan_je_ziel["Musterhausen West"] == 4  # 11:00, 11:05, 11:10, 11:15; danach nicht mehr
+                    aktionen={u(WERKTAG, 11, 0): befehle})
+    route = [p.u for p in sim.proben if p.route]
+    assert max(route) < u(WERKTAG, 11, 32) and max(route) >= u(WERKTAG, 11, 31)  # Plan A 11:27 + 5 Min.
+    offen = [p.u for p in sim.proben if p.offen]
+    assert max(offen) < u(WERKTAG, 11, 25) and max(offen) >= u(WERKTAG, 11, 24, 50)
+    assert falsch_veraltet(sim.proben) == []
+    assert sim.q.plan_je_ziel["Musterhausen West"] == 7  # 11:00 bis 11:30 alle 5 Min., danach nicht mehr
+
+
+def test_drehbuch_der_demo_zeigt_abfahrten_und_route(tmp_path):  # D-107: ein Befehl setzt die Uhr neu
+    start = datetime(2027, 3, 1, 12, 0, tzinfo=BERLIN)
+    demo.bereite_datenordner(tmp_path, start)
+    uhr = FakeUhr(start)
+    kern = demo.DrehbuchKern.laden(tmp_path, demo.DemoQuellen(uhr.jetzt), ausgaenge.Attrappe(), True,
+                                   sitzung=FakeSitzung())
+    gesehen = []
+
+    async def lauf():
+        while uhr.jetzt() < start + timedelta(minutes=160):
+            await kern.takt(uhr.jetzt())
+            gesehen.append(kern._ansicht(uhr.jetzt()))
+            uhr.vor(sekunden=30)
+    asyncio.run(lauf())
+    assert gesehen.count(Ansicht.ABFAHRTEN) >= 10 and gesehen.count(ROUTE) >= 15  # die Warnung hat Vorrang
 
 
 def test_kontingente_nahe_der_grenze_bildschirm_und_handy_laufen_weiter(tmp_path):  # A3.1 M5, Review-Fokus 5
@@ -250,7 +271,7 @@ def test_kontingente_nahe_der_grenze_bildschirm_und_handy_laufen_weiter(tmp_path
     assert any(p.frische["veraltet"] for p in sim.proben if p.ansicht is WARN)  # aber grau: keine frischen Daten
     texte = [(e[1], e[2]) for e in sim.protokoll("handy")]
     assert [t for t, _ in texte].count(TITEL_WARNUNG) == 1
-    assert ("Zeit zum Losgehen", "Ohne aktuelle Daten: Geh um 07:19 los (Fahrplan).") in texte
+    assert ("Zeit zum Losgehen", "Ohne aktuelle Daten: Geh um 07:19 los (letzter Stand).") in texte
     assert [x for _, x in texte].count(HINWEIS_TRANSITOUS) == 1 and [x for _, x in texte].count(HINWEIS_VOICE_MONKEY) == 1
     assert sim.protokoll("voice_monkey") == []
     assert sim.kern.kontingente["transitous"].stand(sim.letzte) == 650 == sim.q.aufrufe["transitous_plan"] + 640
@@ -328,7 +349,7 @@ def test_neustart_vor_gestellter_uhr_zeigt_uhr_wird_gestellt_und_warnt_nicht_dop
 # --- die doppelte Stunde der Herbstnacht --------------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def herbstnacht(tmp_path_factory):
-    """00:00 bis 04:00 am 31.10.: Abfahrten um 00:30 öffnen (01:00 schließt sie), um 02:45 wieder öffnen (bleibt offen
+    """00:00 bis 04:00 am 31.10.: Abfahrten um 00:40 öffnen (01:00 schließt sie), um 02:45 wieder öffnen (bleibt offen
     durch die zweite Stunde 02:00-03:00 CET), dazu eine Route mit Abfahrt 02:07 CET (zweite Stunde), deren Warnung
     in der ersten Stunde beginnt."""
     tag = HERBST
@@ -342,7 +363,7 @@ def herbstnacht(tmp_path_factory):
         return lambda s, j: s.notizen.__setitem__(name, (s.kern.anzeige_daten(j), j.astimezone(UTC)))
 
     aktionen = {
-        u(tag, 0, 30): lambda s, j: s.kern.zeige_abfahrten(None, j),
+        u(tag, 0, 40): lambda s, j: s.kern.zeige_abfahrten(None, j),
         u(tag, 2, 45): lambda s, j: s.kern.zeige_abfahrten(None, j),
         u(tag, 2, 46): route,
         u(tag, 2, 7, 5): notiere("nacht"), u(tag, 2, 47, 5): notiere("route"),
@@ -352,9 +373,10 @@ def herbstnacht(tmp_path_factory):
 
 def test_herbstnacht_schlaf_loest_einmal_um_01_00_aus_und_nicht_in_der_zweiten_stunde(herbstnacht):
     p = herbstnacht.proben
-    offen_bis_01 = [x.offen for x in p if u(HERBST, 0, 30) <= x.u < u(HERBST, 1, 0)]
+    offen_bis_01 = [x.offen for x in p if u(HERBST, 0, 40) <= x.u < u(HERBST, 1, 0)]
     zu_nacht = [x.offen for x in p if u(HERBST, 1, 0) <= x.u < u(HERBST, 2, 45)]
-    wieder_offen = [x.offen for x in p if x.u >= u(HERBST, 2, 45)]  # über 01:00 Uhr CET hinweg bis 04:00
+    ende = u(HERBST, 2, 45) + timedelta(minutes=25)  # = 02:10 CET, über 02:00 CET hinweg
+    wieder_offen = [x.offen for x in p if u(HERBST, 2, 45) <= x.u < ende]
     assert offen_bis_01 and all(offen_bis_01)
     assert zu_nacht and not any(zu_nacht)  # um 01:00 (CEST) genau einmal geschlossen, nicht „gar nicht“
     assert wieder_offen and all(wieder_offen)  # nicht noch einmal geschlossen, als es um 02:00 CET wieder 02:00 wurde
