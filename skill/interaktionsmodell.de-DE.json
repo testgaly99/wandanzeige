@@ -47,7 +47,11 @@
             "Verbindung {richtung} nach {ziel}",
             "wie komme ich von {ziel} {richtung}",
             "Verbindung von {ziel} {richtung}",
-            "ich bin in {ziel} wie komme ich {richtung}"
+            "ich bin in {ziel} wie komme ich {richtung}",
+            "Route nach {ziel}",
+            "Route nach {ziel} {zeitbezug} {zeit}",
+            "Route nach {ziel} Ankunft {zeitbezug} {zeit}",
+            "Route {richtung} nach {ziel} {zeitbezug} {zeit}"
           ]
         },
         {

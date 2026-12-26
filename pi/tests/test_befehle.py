@@ -280,6 +280,16 @@ def test_beispielsaetze_sind_gueltige_muster():
     assert sein and all("um {zeit}" in s for s in sein)
 
 
+def test_route_nach_mustersaetze_d129():
+    saetze = {i["name"]: i["samples"] for i in _modell()["intents"]}
+    # deckt u. a. "Route nach Beispielstadt Hauptbahnhof Ankunft bis 14 Uhr" (ob Alexa trifft: N4)
+    assert {"Route nach {ziel}", "Route nach {ziel} {zeitbezug} {zeit}",
+            "Route nach {ziel} Ankunft {zeitbezug} {zeit}",
+            "Route {richtung} nach {ziel} {zeitbezug} {zeit}"} <= set(saetze["RouteFrage"])
+    alle = [s.lower() for liste in saetze.values() for s in liste]
+    assert len(alle) == len(set(alle)), "Mustersatz doppelt"
+
+
 def test_unlesbare_zeit_oder_datum_fragt_nach():
     k = _kern(ortssuche=[MITTE], frage_route=(None, None))
     for slots, frage in [({"zeit": "MO"}, "Uhrzeit"), ({"zeit": "AF"}, "Uhrzeit"), ({"zeit": "NI"}, "Uhrzeit"),
