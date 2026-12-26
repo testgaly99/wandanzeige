@@ -282,3 +282,53 @@ def test_leere_abfahrtsliste_sagt_das(lade_fixture):
     d = copy.deepcopy(lade_fixture("vertrag/anzeige_abfahrten.json"))
     d["abfahrten"]["zeilen"] = []
     assert pb.GRAU in _farben_im_band(pb.rendere(d, {}), zeile=2)
+
+
+def _zeile_ist(bild, zeile, text, farbe, x):
+    """Zeile `zeile` (innerhalb des Warnrahmens) zeigt genau `text` ab Spalte x in `farbe`."""
+    soll = pb.Bild()
+    soll.text(x, 2 + 6 * zeile, text, farbe)
+    y0 = 2 + 6 * zeile
+    return all(bild[(y * 64 + sp) * 3:(y * 64 + sp) * 3 + 3] == soll.bytes()[(y * 64 + sp) * 3:(y * 64 + sp) * 3 + 3]
+               for y in range(y0, y0 + 5) for sp in range(1, 63))
+
+
+def test_warnung_ohne_danach_zeigt_geh_um(lade_fixture):
+    bild = pb.rendere(lade_fixture("vertrag/anzeige_warnung.json"), {})
+    assert _zeile_ist(bild, 8, "GEH UM 12:09", pb.WEISS, 2)
+
+
+def test_warnung_mit_danach_zeigt_danach(lade_fixture):  # D-127
+    d = lade_fixture("vertrag/anzeige_zwei_warnungen.json")
+    d["warnung"]["danach"].append("danach: S9 um 14:17, los in 135 Min.")  # nur der erste zählt
+    assert _zeile_ist(pb.rendere(d, {}), 8, "DANACH 13:17", pb.WEISS, 2)
+
+
+@pytest.mark.parametrize("alt,farbe", [(False, pb.ROT), (True, pb.GRAU)])
+def test_danach_ohne_verbindung_rot(alt, farbe, lade_fixture):
+    d = lade_fixture("vertrag/anzeige_zwei_warnungen.json")
+    d["warnung"]["danach"] = ["danach: S9 um 12:27, keine Verbindung."]
+    d["frische"]["veraltet"] = alt
+    assert _zeile_ist(pb.rendere(d, {}), 8, "DANACH 12:27", farbe, 2)
+
+
+@pytest.mark.parametrize("grund,text,x", [
+    ("ausfall", "FAELLT AUS", 12), ("anschluss", "ANSCHLUSS WEG", 6), ("weg", "KEINE VERBIND.", 4),
+    (None, "KEINE VERBIND.", 4),
+])
+def test_keine_verbindung_text_je_grund(grund, text, x, lade_fixture):  # D-115
+    d = lade_fixture("vertrag/anzeige_warnung_keine_verbindung.json")
+    d["warnung"]["grund"] = grund
+    bild = pb.rendere(d, {})
+    assert _zeile_ist(bild, 5, text, pb.ROT, x)
+    assert _zeile_ist(bild, 6, "SELBST PRUEFEN", pb.ROT, 4)
+
+
+@pytest.mark.parametrize("filter_text,erwartet", [
+    ("nur Bus 999", "NUR BUS 999"), ("nur Zug S9", "NUR ZUG S9"),
+    ("nur Bus 999999999", "NUR 999999999"),  # zu lang: Verkehrswort fällt weg
+])
+def test_filter_chip(filter_text, erwartet, lade_fixture):  # D-106
+    d = lade_fixture("vertrag/anzeige_abfahrten.json")
+    d["abfahrten"]["filter_text"] = filter_text
+    assert _zeile_ist(pb.rendere(d, {}), 6, erwartet, pb.GRAU, 1)

@@ -3,6 +3,7 @@
 Raster: 3×5-Schrift, 4 px je Zeichen (16 je Zeile), Zeilen Z0–Z9 ab y=2 alle 6 px, Z9 ist die Hinweiszeile.
 """
 import base64
+import re
 import struct
 import unicodedata
 import zlib
@@ -20,6 +21,9 @@ GRUEN = (40, 200, 80)
 BLAU = (80, 160, 255)
 ORANGE = (255, 120, 0)
 SCHWARZ = (0, 0, 0)
+
+# D-115, höchstens 15 Zeichen (Warnrahmen)
+GRUND_TEXTE = {"ausfall": "FAELLT AUS", "anschluss": "ANSCHLUSS WEG", "weg": "KEINE VERBIND."}
 
 GLYPHEN = {zeichen: tuple(muster.split()) for zeichen, muster in {
     "0": "### #.# #.# #.# ###", "1": ".#. ##. .#. .#. ###", "2": "### ..# ### #.. ###",
@@ -209,7 +213,10 @@ def _abfahrten(b, daten, tabelle):
         b.linie_h(_y(len(zeilen) + 1) + 2, GRAU)
     else:
         _zeile(b, 2, "KEINE DATEN" if _veraltet(daten) else "KEINE ABFAHRTEN", GRAU)
-    _zeile(b, len(zeilen) + (2 if zeilen else 3), _s(abfahrten, "filter_text"), GRAU)
+    filter_text = _s(abfahrten, "filter_text")
+    if len(normalisiere(filter_text)) > 16:  # D-106: ohne Verkehrswort
+        filter_text = re.sub(r"(?i)\b(bus|zug) ", "", filter_text)
+    _zeile(b, len(zeilen) + (2 if zeilen else 3), filter_text, GRAU)
     _hinweis(b, daten)
 
 
@@ -224,7 +231,10 @@ def _warnung(b, daten, tabelle):
     if warnung.get("plan_b_aktiv"):
         _rechts(b, _y(0), "PLAN B", ORANGE, rand=60)
     if keine:
-        _mitte(b, 14, "!", ROT, skala=4)
+        _mitte(b, _y(1), "!", ROT, skala=4)
+        grund = GRUND_TEXTE.get(_s(warnung, "grund"), GRUND_TEXTE["weg"])
+        _mitte(b, _y(5), grund, GRAU if alt else ROT)
+        _mitte(b, _y(6), "SELBST PRUEFEN", ROT)
     else:
         minuten = min(max(warnung.get("los_in_min") or 0, 0), 99)
         farbe = GRAU if alt else ROT if minuten == 0 else GELB if minuten <= 5 else WEISS
@@ -241,9 +251,12 @@ def _warnung(b, daten, tabelle):
         for x, text, textfarbe in ((2, name, linienfarbe), (zeit_x, _hm(_s(erste, "ab")), WEISS),
                                    (zeit_x + 18, status, farbe), (50, kuerzel(_s(erste, "nach"), tabelle), WEISS)):
             b.text(x, _y(7), text, _ton(textfarbe, farbe))
-    if keine:
-        _zeile(b, 8, "SELBST PRUEFEN", ROT, x=2, breite=15)
-    else:
+    danach = str(next(iter(_l(warnung, "danach")), ""))  # D-127: nur die erste Folgefahrt
+    uhrzeit = re.search(r"\d\d:\d\d", danach)
+    if uhrzeit:
+        farbe = ROT if "keine Verbindung" in danach and not alt else ton
+        _zeile(b, 8, f"DANACH {uhrzeit[0]}", farbe, x=2, breite=15)
+    elif not keine:
         _zeile(b, 8, f"GEH UM {_s(warnung, 'losgehen') or '--:--'}", ton, x=2, breite=15)
     _hinweis(b, daten, x=2, breite=15)
 
