@@ -2,6 +2,7 @@
 # ganzen Sekunden eine ganze Zahl. Der ESP32 rechnet Kommazahlen nur 32 Bit genau (1,8 Mrd. wären 128 s daneben).
 # Weiter: timestamp(), fromtimestamp() und now() rechnen immer in Unix-Zeit (die Firmware zählt ab 2000);
 # == mit einem fremden Wert (z. B. None) ist False; date.fromisoformat lehnt Zeitangaben ab.
+# Schneller: +, -, Vergleiche und astimezone rechnen direkt mit Tagesnummer und Mikrosekunden (datetime._neu).
 
 # datetime.py
 
@@ -249,6 +250,12 @@ class tzinfo:
 
     def isoformat(self, dt):
         return self.utcoffset(dt)._fmt(0x12)
+
+
+def _td(us):
+    t = object.__new__(timedelta)
+    t._us = us
+    return t
 
 
 class timezone(tzinfo):
@@ -577,7 +584,7 @@ class time:
         return True
 
     def __eq__(self, other):
-        if not isinstance(other, time) or (self._tz == None) ^ (other._tz == None):
+        if not isinstance(other, time) or (self._tz is None) ^ (other._tz is None):
             return False
         return self._sub(other) == 0
 
@@ -633,6 +640,16 @@ time.resolution = timedelta.resolution
 
 
 class datetime:
+    @staticmethod
+    def _neu(d, us, tz, fold=0):
+        """Aus Tagesnummer und Mikrosekunden (auch außerhalb eines Tages), ohne die Prüfungen von __init__."""
+        if not 0 <= us < 86_400_000_000:
+            t, us = divmod(us, 86_400_000_000)
+            d += t
+        neu = object.__new__(datetime)
+        neu._d, neu._t, neu._tz, neu._fd = d, _td(us), tz, fold
+        return neu
+
     def __init__(
         self, year, month, day, hour=0, minute=0, second=0, microsecond=0, tzinfo=None, *, fold=0
     ):
@@ -716,10 +733,7 @@ class datetime:
         return self._fd
 
     def __add__(self, other):
-        us = self._t._us + other._us
-        d, us = divmod(us, 86_400_000_000)
-        d += self._d
-        return datetime(0, 0, d, 0, 0, 0, us, self._tz)
+        return datetime._neu(self._d, self._t._us + other._us, self._tz)
 
     def __sub__(self, other):
         if isinstance(other, timedelta):
@@ -735,21 +749,14 @@ class datetime:
         tz1 = self._tz
         if (tz1 is None) ^ (other._tz is None):
             raise TypeError
-        dt1 = self
-        dt2 = other
-        if tz1 is not None:
-            os1 = dt1.utcoffset()
-            os2 = dt2.utcoffset()
-            if os1 != os2:
-                dt1 -= os1
-                dt2 -= os2
-        D = dt1._d - dt2._d
-        us = dt1._t._us - dt2._t._us
+        us = self._t._us - other._t._us
+        if tz1 is not None and not (tz1 is other._tz and isinstance(tz1, timezone)):
+            us -= self.utcoffset()._us - other.utcoffset()._us
         d, us = divmod(us, 86_400_000_000)
-        return D + d, us
+        return self._d - other._d + d, us
 
     def __eq__(self, other):
-        if not isinstance(other, datetime) or (self._tz == None) ^ (other._tz == None):
+        if not isinstance(other, datetime) or (self._tz is None) ^ (other._tz is None):
             return False
         return self._cmp(other) == 0
 
@@ -832,9 +839,7 @@ class datetime:
             os = datetime(*_lokal(ts)[:6]) - datetime(*_utc(ts)[:6])
         else:
             os = _tz.utcoffset(self)
-        utc = self - os
-        utc = utc.replace(tzinfo=tz)
-        return tz.fromutc(utc)
+        return tz.fromutc(datetime._neu(self._d, self._t._us - os._us, tz))
 
     def _mktime(self):
         def local(u):
