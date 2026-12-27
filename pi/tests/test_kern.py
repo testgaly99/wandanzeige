@@ -2079,3 +2079,11 @@ def test_pixoo_daten_stehen_innerhalb_einer_minute_still(tmp_path, minute):
     assert all(k.pixoo_daten(minute + timedelta(seconds=s)) == erst for s in range(5, 60, 5))
     f = erst["himmel"]["finsternis"]
     assert f is None if minute.year == 2027 else f == round(f, 2)
+
+
+def test_favorit_speichern_ersetzt_namen_ohne_gross_und_klein(tmp_path):
+    a = mit_plan(tmp_path, itin("12:17"))
+    r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
+    for name in ("Büro", "Sport", "büro"):
+        assert a.kern.speichere_favorit(name, hm(11, 30)) is True
+    assert list(a.kern.einstellungen["favoriten"]) == ["Sport", "büro"]

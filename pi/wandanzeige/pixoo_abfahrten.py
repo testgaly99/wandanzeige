@@ -3,7 +3,6 @@
 Oben drei Abfahrten und das Gleis, unten Himmel, Berge, Uhr, Wetterbild und Losgehzeit. Wirft nie wegen Inhalten:
 Fehlendes wird leer, Zeichen ohne Glyphe werden „?“.
 """
-import re
 from math import cos, pi
 
 from .himmel import palette
@@ -13,7 +12,7 @@ from .pixoo_bild import (BREITE, GELB, GRAU, GRUEN, ROT, WEISS, Bild, _d, _kurz,
 BILDER = 8
 
 # 4×7-Schrift, 5 px Vorschub, nur die gebrauchten Zeichen
-SCHRIFT = {zeichen: tuple(muster.split()) for zeichen, muster in {
+SCHRIFT = {**{zeichen: tuple(muster.split()) for zeichen, muster in {
     "0": ".##. #..# #..# #..# #..# #..# .##.", "1": "..#. .##. ..#. ..#. ..#. ..#. .###",
     "2": ".##. #..# ...# ..#. .#.. #... ####", "3": "###. ...# ...# .##. ...# ...# ###.",
     "4": "#..# #..# #..# #### ...# ...# ...#", "5": "#### #... ###. ...# ...# #..# .##.",
@@ -29,7 +28,7 @@ SCHRIFT = {zeichen: tuple(muster.split()) for zeichen, muster in {
     ":": ".... .##. .##. .... .##. .##. ....", "+": ".... .... .#.. ###. .#.. .... ....",
     "-": ".... .... .... ###. .... .... ....", "?": ".##. #..# ...# ..#. ..#. .... ..#.",
     "°": ".#.. #.#. .#.. .... .... .... ....",
-}.items()} | {" ": ("..",) * 7}  # schmales Leerzeichen, damit „12 MIN LOS“ passt
+}.items()}, " ": ("..",) * 7}  # schmales Leerzeichen, damit „12 MIN LOS“ passt
 
 PLAKETTE_ZUG, PLAKETTE_BUS, PLAKETTE_OHNE = (0, 140, 80), (0, 90, 200), (70, 70, 70)
 LOS_ROT, LOS_GRUEN, LOS_OHNE = (255, 80, 70), (125, 255, 95), (190, 190, 190)
@@ -125,13 +124,27 @@ def _gleis(b, verlassen, bus):
                 {"#": (40, 130, 255) if bus else ROT, "w": (255, 240, 170), "k": (130, 130, 130), "h": (170, 180, 195)})
 
 
+def _ohne_verkehrswort(text: str) -> str:
+    """Wie re.sub(r"(?i)\b(bus|zug) ", "", text): MicroPythons re kennt weder (?i) noch \b."""
+    r, i = "", 0
+    while i < len(text):
+        davor = text[i - 1] if i else " "
+        wort = davor.lower() != davor.upper() or davor.isdigit() or davor == "_"
+        if not wort and text[i:i + 4].lower() in ("bus ", "zug "):
+            i += 4
+        else:
+            r += text[i]
+            i += 1
+    return r
+
+
 def _dritte_zeile(daten) -> str:
     """Hinweis vor Filter (D-106), sonst leer."""
     if _s(daten, "hinweis").strip():
         return _kurz(_s(daten, "hinweis"))  # „veraltet“ steht unten
     text = _s(_d(daten, "abfahrten"), "filter_text").strip()
     if len(normalisiere(text)) > 16:  # D-106: ohne Verkehrswort
-        text = re.sub(r"(?i)\b(bus|zug) ", "", text)
+        text = _ohne_verkehrswort(text)
     return normalisiere(text)[:16]
 
 

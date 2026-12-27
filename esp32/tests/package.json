@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@micropython/micropython-webassembly-pyscript": "1.29.0-6"
+  }
+}

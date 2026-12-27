@@ -4,7 +4,6 @@ Den Takt (höchstens 1 Anfrage pro Sekunde) macht der Kern.
 Ohne `transportTypes` liefert OpenBoards nur Schienenverkehr (Spezifikation); Busse sind dort
 nicht anfragbar, ein `BUS`-Eintrag wird trotzdem als "bus" gelesen.
 """
-import json
 import logging
 from datetime import timedelta
 
@@ -77,7 +76,7 @@ async def hole_abfahrten(sitzung, zugang: dict, station: str, jetzt) -> list[Abf
             antwort = await r.json(content_type=None)  # Antwort-Typ ist application/vnd.de.db.ris+json
     except (aiohttp.ClientError, TimeoutError) as ex:  # asyncio.TimeoutError ist TimeoutError
         raise QuelleFehler(f"OpenBoards: {type(ex).__name__}") from ex
-    except (json.JSONDecodeError, UnicodeDecodeError) as ex:
+    except ValueError as ex:  # JSONDecodeError und UnicodeDecodeError; die Namen fehlen in MicroPython
         raise QuelleFehler("OpenBoards: kaputtes JSON") from ex
     return parse_abfahrten(antwort)
 

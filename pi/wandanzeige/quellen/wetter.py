@@ -52,12 +52,14 @@ def parse(antwort: dict) -> Wetter:
 
 async def hole_wetter(sitzung, lat: float, lon: float, ua: str) -> Wetter:
     params = {"lat": round(lat, 1), "lon": round(lon, 1)}
+    async def abruf():
+        async with sitzung.get(URL, headers={"User-Agent": ua}, params=params) as r:
+            if r.status != 200:
+                raise QuelleFehler(f"Bright Sky: HTTP {r.status}")
+            return await r.json(content_type=None)
+
     try:
-        async with asyncio.timeout(TIMEOUT_S):
-            async with sitzung.get(URL, headers={"User-Agent": ua}, params=params) as r:
-                if r.status != 200:
-                    raise QuelleFehler(f"Bright Sky: HTTP {r.status}")
-                antwort = await r.json(content_type=None)
+        antwort = await asyncio.wait_for(abruf(), TIMEOUT_S)  # MicroPython hat kein asyncio.timeout
     except (asyncio.TimeoutError, aiohttp.ClientError, ValueError) as e:  # ValueError: kaputtes JSON
         # from None: die Ursache von aiohttp nennt die URL samt Standort
         raise QuelleFehler(f"Bright Sky: {type(e).__name__}") from None

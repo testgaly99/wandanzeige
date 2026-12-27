@@ -10,13 +10,21 @@ Farbe = tuple[int, int, int]
 
 def sonnenstand(jetzt: datetime, lat: float, lon: float) -> tuple[float, bool]:
     """Höhe der Sonne in Grad (ohne Brechung) und True vor dem Meridiandurchgang. `lon` Ost positiv."""
-    n = (jetzt - datetime(2000, 1, 1, 12, tzinfo=timezone.utc)).total_seconds() / 86400
-    g = radians(357.528 + 0.9856003 * n)
-    laenge = radians(280.460 + 0.9856474 * n + 1.915 * sin(g) + 0.020 * sin(2 * g))
-    schiefe = radians(23.439 - 0.0000004 * n)
+    # Große Zahlen ganzzahlig (Winkel in Milliardstel Grad) auf einen Umlauf kürzen: der ESP32 rechnet Kommazahlen
+    # nur 32 Bit genau, rund 7 Stellen.
+    tage, rest = divmod((jetzt - datetime(2000, 1, 1, 12, tzinfo=timezone.utc)) // timedelta(seconds=1), 86400)
+    bruch = rest / 86400
+
+    def umlauf(milliardstel_je_tag):
+        return tage * milliardstel_je_tag % 360_000_000_000 / 1e9
+
+    g = radians(357.528 + umlauf(985_600_300) + 0.9856003 * bruch)
+    laenge = radians(280.460 + umlauf(985_647_400) + 0.9856474 * bruch + 1.915 * sin(g) + 0.020 * sin(2 * g))
+    schiefe = radians(23.439 - 0.0000004 * (tage + bruch))
     aufsteigung = degrees(atan2(cos(schiefe) * sin(laenge), cos(laenge)))
     dekl = asin(sin(schiefe) * sin(laenge))
-    winkel = (280.46061837 + 360.98564736629 * n + lon - aufsteigung + 180) % 360 - 180  # Stundenwinkel
+    sternzeit = 280.46061837 + umlauf(985_647_366) + 360.98564736629 * bruch  # 360° je ganzem Tag fallen weg
+    winkel = (sternzeit + lon - aufsteigung + 180) % 360 - 180  # Stundenwinkel
     breite = radians(lat)
     hoehe = asin(sin(breite) * sin(dekl) + cos(breite) * cos(dekl) * cos(radians(winkel)))
     return degrees(hoehe), winkel < 0
@@ -27,8 +35,9 @@ def mondphase(jetzt: datetime) -> float:
 
     Mittlerer Mondumlauf ab dem Neumond vom 6.1.2000; auf etwa einen Tag genau.
     """
-    tage = (jetzt - datetime(2000, 1, 6, 18, 14, tzinfo=timezone.utc)).total_seconds() / 86400
-    return tage / 29.530588853 % 1
+    sekunden = (jetzt - datetime(2000, 1, 6, 18, 14, tzinfo=timezone.utc)) // timedelta(seconds=1)
+    umlauf_ms = 2_551_442_877  # 29,530588853 Tage
+    return sekunden * 1000 % umlauf_ms / umlauf_ms
 
 
 # Teilweise und totale Mondfinsternisse mit „Europe“ in der Sichtbarkeit, 2027 bis 2040.
@@ -60,7 +69,7 @@ def finsternis(jetzt: datetime) -> float | None:
     for zeit, stunden, minuten in _FINSTERNISSE:
         dauer = timedelta(hours=stunden, minutes=minuten)
         mitte = datetime.fromisoformat(zeit).replace(tzinfo=timezone.utc)
-        lauf = (jetzt - (mitte - dauer / 2)) / dauer
+        lauf = (jetzt - (mitte - dauer // 2)) / dauer
         if 0 <= lauf <= 1:
             return lauf
     return None

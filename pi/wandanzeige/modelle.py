@@ -21,7 +21,7 @@ class KontingentErschoepft(Exception):
 
 def zu_berlin(iso: str) -> datetime:
     """ISO-Zeit mit Versatz (auch 'Z') nach Europe/Berlin. Ohne Versatz: ValueError."""
-    t = datetime.fromisoformat(iso)
+    t = datetime.fromisoformat(iso.replace("Z", "+00:00"))  # „Z“ liest MicroPython nicht
     if t.tzinfo is None:
         raise ValueError(f"Zeit ohne Versatz: {iso!r}")
     return t.astimezone(BERLIN)

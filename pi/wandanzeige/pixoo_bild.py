@@ -242,7 +242,7 @@ def _warnung(b, daten, tabelle):
     uhrzeit = re.search(r"\d\d:\d\d", danach)
     if uhrzeit:
         farbe = ROT if "keine Verbindung" in danach and not alt else ton
-        _zeile(b, 8, f"DANACH {uhrzeit[0]}", farbe, x=2, breite=15)
+        _zeile(b, 8, f"DANACH {uhrzeit.group(0)}", farbe, x=2, breite=15)
     elif not keine:
         _zeile(b, 8, f"GEH UM {_s(warnung, 'losgehen') or '--:--'}", ton, x=2, breite=15)
     _hinweis(b, daten, x=2, breite=15)

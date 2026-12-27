@@ -3,7 +3,6 @@
 Doku: GET /api/v1/projects und GET /api/v1/tasks?project_id=…, beide mit `limit` (höchstens 200)
 und `cursor`-Seiten. Der Token geht nur in die Kopfzeile Authorization und nie in Text oder Log.
 """
-import json
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -43,7 +42,7 @@ async def _seiten(sitzung, kopf: dict, pfad: str, params: dict) -> list[dict]:
                 antwort = await r.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError) as ex:
             raise QuelleFehler(f"Todoist: {type(ex).__name__}") from None
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except ValueError:  # JSONDecodeError und UnicodeDecodeError; die Namen fehlen in MicroPython
             raise QuelleFehler("Todoist: kaputtes JSON") from None
         if not isinstance(antwort, dict) or not isinstance(antwort.get("results"), list):
             raise QuelleFehler("Todoist: Antwort ohne 'results'")

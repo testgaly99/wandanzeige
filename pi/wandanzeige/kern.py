@@ -10,6 +10,7 @@ import dataclasses
 import json
 import logging
 import re
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -139,15 +140,17 @@ def _filter_norm(f) -> Optional[str]:
     """Sprachfilter (Kanonwerte von FILTER_TEXT) in die Form von `filtere`: „nur Busse“ → "bus", „nur Bus 999“ → "999"."""
     if not f or not f.strip():
         return None
-    s = re.sub(r"^nur\s+", "", f.strip(), flags=re.I)
-    s = re.sub(r"^(bus|zug|linie)\s+(?=\S*\d)", "", s, flags=re.I)  # nur vor einer Liniennummer
+    s = re.sub(r"^[Nn][Uu][Rr]\s+", "", f.strip())  # ohne Flags und Vorausschau: MicroPythons re kann beides nicht
+    m = re.match(r"(?:[Bb][Uu][Ss]|[Zz][Uu][Gg]|[Ll][Ii][Nn][Ii][Ee])\s+(\S*\d)", s)
+    if m:  # nur vor einer Liniennummer
+        s = s[len(m.group(0)) - len(m.group(1)):]
     return {"bus": "bus", "busse": "bus", "zug": "zug", "züge": "zug", "zuege": "zug"}.get(s.lower(), s)
 
 
 def _filter_art(f) -> Optional[str]:
     """Im Befehl genanntes Verkehrsmittel vor einer Liniennummer („nur Bus 999“ → "bus"), sonst None."""
-    m = re.match(r"\s*(?:nur\s+)?(bus|zug)\s+\S*\d", f or "", flags=re.I)
-    return m[1].lower() if m else None
+    m = re.match(r"\s*(?:nur\s+)?(bus|zug)\s+\S*\d", (f or "").lower())
+    return m.group(1) if m else None
 
 
 class Kern:
@@ -189,7 +192,8 @@ class Kern:
         self._wetter, self._wetter_ort, self._wetter_ab = None, None, None  # Wert, Koordinaten, nächster Versuch
         self._pixoo_bilder = (None, None)  # (Daten und Kürzel, Einzelbilder): gleiche Daten nicht neu malen
         self._letzter, self._erfolg, self._ausfall_seit = {}, {}, {}
-        self._fahrt_letzte, self._fahrt_erfolg, self._orte, self._temp_h = {}, {}, {}, {}
+        self._fahrt_letzte, self._fahrt_erfolg, self._orte = {}, {}, {}
+        self._temp_h = OrderedDict()  # Reihenfolge der Hinweise; dicts sind in MicroPython ungeordnet
         self._bildschirm, self._bildschirm_versuch, self._bildschirm_am = None, None, None
         self.bruecke_verbunden, self.bruecke_seit, self._jetzt = False, None, None
         self._geschrieben = None
@@ -600,7 +604,8 @@ class Kern:
         if self.route is None:
             return False
         try:
-            self._speichere_einst({"favoriten": {**self.einstellungen["favoriten"], name: _ort_dict(self.route.ziel)}})
+            andere = {k: v for k, v in self.einstellungen["favoriten"].items() if k.casefold() != name.casefold()}
+            self._speichere_einst({"favoriten": {**andere, name: _ort_dict(self.route.ziel)}})
         except (ValueError, OSError):
             return False
         return True
@@ -910,7 +915,7 @@ class Kern:
     async def speichere_einstellungen(self, teil: dict) -> dict:
         methode, (adresse, token) = self.einstellungen["bildschirm_methode"], self._pixoo_ziel()
         neu = self._speichere_einst(teil)
-        if teil.keys() & {"feste_fahrten", "feiertage_bayern", "mariae_himmelfahrt"}:
+        if set(teil) & {"feste_fahrten", "feiertage_bayern", "mariae_himmelfahrt"}:
             self._feste_neu()
             self._speichere()
         if (methode, adresse) != (neu["bildschirm_methode"], adresse_aus(neu)):  # R-PX-18
@@ -991,7 +996,9 @@ class Kern:
         for w in (w for w in e["widgets"] if w["an"]):
             n = ANZAHL[w["groesse"]]
             if w["art"] == "kalender":
-                ts = sorted((t for name in farben for t in self.kal.get(name, ([], None))[0] if _u(t.ende) > _u(jetzt)),
+                namen = [k["name"] for k in e["kalender"]]  # Reihenfolge der Einstellungen (dicts: in MicroPython ungeordnet)
+                ts = sorted((t for i, name in enumerate(namen) if name not in namen[:i]
+                             for t in self.kal.get(name, ([], None))[0] if _u(t.ende) > _u(jetzt)),
                             key=lambda t: (_u(t.beginn), t.titel))
                 daten = {"termine": [{"farbe": farben.get(t.kalender, "#888888"), "titel": t.titel,
                                       "tag": tag(t.beginn.astimezone(BERLIN).date()),

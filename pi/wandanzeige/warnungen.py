@@ -286,7 +286,7 @@ def _fehlt_zweimal(f: UeberwachteFahrt, alt: Verbindung, neu: list[Verbindung],
     """Pflegt die Marken FEHLT:<fahrt>; liefert die Fahrten, die in zwei Antworten in Folge fehlen."""
     req = {_schluessel(a) for a in _fahrten(alt) if _u(_ab(a)) >= j}
     # alle einzeln da, aber nie zusammen: zählt wie Fehlen aller
-    fehlt = (req - set().union(*map(_keys, neu))) or (req if treffer is None else set())
+    fehlt = (req - {k for v in neu for k in _keys(v)}) or (req if treffer is None else set())
     vorher = {k[len("FEHLT:"):] for k in _marken(f, "FEHLT:")}
     f.gemeldet -= _marken(f, "FEHLT:")
     f.gemeldet |= {"FEHLT:" + k for k in fehlt}

@@ -1,4 +1,6 @@
 """PX1: Renderer für die Pixoo-64 (rein, ohne Netz). Goldene Bilder: PIXOO_GOLDEN=1 erzeugt sie neu."""
+import random
+import re
 import copy
 import os
 import struct
@@ -324,3 +326,11 @@ def test_filter_chip(filter_text, erwartet, lade_fixture):  # D-106
 @pytest.mark.parametrize("hinweis,erwartet", [("Akku leer", "AKKU LEER"), ("y" * 30, "HINWEIS IM WEB")])
 def test_dritte_zeile_hinweis_auch_ohne_frische(hinweis, erwartet):
     assert pixoo_abfahrten._dritte_zeile({"hinweis": hinweis}) == erwartet
+
+
+def test_ohne_verkehrswort_wie_der_fruehere_regulaere_ausdruck():
+    zufall = random.Random(1)
+    teile = ["bus", "Bus", "ZUG", "zug", " ", " ", "x", "-", "/", "_", "9", "ü", "ß", "."]
+    for _ in range(20000):
+        text = "".join(zufall.choice(teile) for _ in range(zufall.randrange(8)))
+        assert pixoo_abfahrten._ohne_verkehrswort(text) == re.sub(r"(?i)\b(bus|zug) ", "", text), repr(text)

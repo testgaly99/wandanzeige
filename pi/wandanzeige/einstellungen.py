@@ -52,8 +52,14 @@ GEHEIMNISSE = ("ics_1", "ics_2", "todoist_token", "ntfy_thema", "voice_monkey_to
                "pixoo_token")
 
 _ZEIT = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
-_FARBE = re.compile(r"#[0-9a-fA-F]{6}")
-_KUERZEL = re.compile(r"[A-Z0-9]{1,3}")
+# ausgeschrieben statt {6} und {1,3}: MicroPythons re kennt keine Wiederholungszahlen
+_FARBE = re.compile(r"#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]")
+_KUERZEL = re.compile(r"[A-Z0-9][A-Z0-9]?[A-Z0-9]?")
+
+
+def _passt(muster, text):
+    m = muster.match(text)  # MicroPython kennt kein fullmatch
+    return m is not None and m.group(0) == text
 
 
 def _fehler(pfad, text):
@@ -71,7 +77,7 @@ def _text(pfad, w):
 
 
 def _zeit(pfad, w):
-    if not isinstance(w, str) or not _ZEIT.fullmatch(w):
+    if not isinstance(w, str) or not _passt(_ZEIT, w):
         _fehler(pfad, "Uhrzeit HH:MM erwartet")
 
 
@@ -127,7 +133,7 @@ def _widget(pfad, w):
 
 def _kalender(pfad, w):
     _dict_mit(pfad, w, {"name": _text,
-                        "farbe": lambda p, x: _FARBE.fullmatch(x) or _fehler(p, "Farbe #rrggbb erwartet")
+                        "farbe": lambda p, x: _passt(_FARBE, x) or _fehler(p, "Farbe #rrggbb erwartet")
                         if isinstance(x, str) else _fehler(p, "Farbe #rrggbb erwartet")})
 
 
@@ -160,7 +166,7 @@ def _kuerzel(pfad, w):
     if not isinstance(w, dict):
         _fehler(pfad, "Ort -> Kürzel erwartet")
     for k, v in w.items():
-        if not isinstance(v, str) or not _KUERZEL.fullmatch(v.upper()):
+        if not isinstance(v, str) or not _passt(_KUERZEL, v.upper()):
             _fehler(f"{pfad}.{k}", "1–3 Zeichen aus A–Z und 0–9 erwartet")
 
 
@@ -243,7 +249,8 @@ class _Vorlaeufig(ValueError):
     """Lesen klappt gerade nicht (Datei kurz gesperrt): die Datei ist nicht kaputt und bleibt liegen."""
 
 
-_VORLAEUFIG = (errno.EBUSY, errno.EACCES, errno.EAGAIN, errno.EINTR)
+# nicht jede Plattform kennt alle Namen (MicroPython hat z. B. kein EBUSY)
+_VORLAEUFIG = tuple(getattr(errno, n) for n in ("EBUSY", "EACCES", "EAGAIN", "EINTR") if hasattr(errno, n))
 rueckfall_hinweis = ""  # Text für die Statusseite, solange `lade` auf STANDARD zurückgefallen ist
 _log = logging.getLogger(__name__)
 

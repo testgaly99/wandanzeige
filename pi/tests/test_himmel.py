@@ -1,5 +1,6 @@
 """Tests für himmel.py (EB2): Sonnenstand, Mondphase, Mondfinsternis, Himmelsfarben. Ohne Netz, ohne Uhr."""
 from datetime import UTC, datetime, timedelta
+from math import asin, atan2, cos, degrees, radians, sin
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -72,3 +73,29 @@ def test_palette_gutes_wetter_aendert_nichts():
         assert palette(3, False, lage) == palette(3, False, None)
     for lage in ("wolken", "regen", "gewitter", "schnee", "hagel", "nebel"):
         assert palette(20, True, lage) != palette(20, True, None)
+
+
+def _sonne_direkt(jetzt, lat, lon):
+    """Die Formel mit großen Kommazahlen, wie sie vor der Kürzung für 32-Bit-Zahlen dastand."""
+    n = (jetzt - datetime(2000, 1, 1, 12, tzinfo=UTC)).total_seconds() / 86400
+    g = radians(357.528 + 0.9856003 * n)
+    laenge = radians(280.460 + 0.9856474 * n + 1.915 * sin(g) + 0.020 * sin(2 * g))
+    schiefe = radians(23.439 - 0.0000004 * n)
+    aufsteigung = degrees(atan2(cos(schiefe) * sin(laenge), cos(laenge)))
+    dekl = asin(sin(schiefe) * sin(laenge))
+    winkel = (280.46061837 + 360.98564736629 * n + lon - aufsteigung + 180) % 360 - 180
+    breite = radians(lat)
+    hoehe = asin(sin(breite) * sin(dekl) + cos(breite) * cos(dekl) * cos(radians(winkel)))
+    return degrees(hoehe), winkel < 0
+
+
+def test_gekuerzte_formeln_wie_die_direkten():
+    jetzt, ende = datetime(2026, 1, 1, tzinfo=UTC), datetime(2041, 1, 1, tzinfo=UTC)
+    while jetzt < ende:  # Schritt 7 h 13 min: alle Tageszeiten und Mondphasen
+        hoehe, vormittag = sonnenstand(jetzt, 50.0, 10.0)
+        alt_hoehe, alt_vormittag = _sonne_direkt(jetzt, 50.0, 10.0)
+        assert abs(hoehe - alt_hoehe) < 0.01 and vormittag == alt_vormittag, jetzt
+        alt_mond = (jetzt - datetime(2000, 1, 6, 18, 14, tzinfo=UTC)).total_seconds() / 86400 / 29.530588853 % 1
+        abstand = abs(mondphase(jetzt) - alt_mond)
+        assert min(abstand, 1 - abstand) < 0.0005, jetzt
+        jetzt += timedelta(hours=7, minutes=13)

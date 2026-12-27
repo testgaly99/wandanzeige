@@ -100,12 +100,14 @@ def _place(ort: Ort) -> str:
 
 
 async def _hole(sitzung, pfad: str, params: dict, ua: str):
+    async def abruf():
+        async with sitzung.get(f"{BASIS}/{pfad}", headers={"User-Agent": ua}, params=params) as r:
+            if r.status != 200:
+                raise QuelleFehler(f"Transitous {pfad}: HTTP {r.status}")
+            return await r.json(content_type=None)
+
     try:
-        async with asyncio.timeout(TIMEOUT_S):
-            async with sitzung.get(f"{BASIS}/{pfad}", headers={"User-Agent": ua}, params=params) as r:
-                if r.status != 200:
-                    raise QuelleFehler(f"Transitous {pfad}: HTTP {r.status}")
-                return await r.json(content_type=None)
+        return await asyncio.wait_for(abruf(), TIMEOUT_S)  # MicroPython hat kein asyncio.timeout
     except QuelleFehler:
         raise
     except (asyncio.TimeoutError, aiohttp.ClientError, ValueError) as e:  # ValueError: kaputtes JSON
