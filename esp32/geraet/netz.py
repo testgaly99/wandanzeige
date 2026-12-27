@@ -266,6 +266,30 @@ async def _lies_kopf(v):
     return teile[0], status, kopfzeilen
 
 
+def _ein_zeichen(x):
+    """MicroPython lässt die zwei Hälften eines Emoji (\\ud83d\\ude00) getrennt: zu einem Zeichen zusammensetzen."""
+    if isinstance(x, list):
+        return [_ein_zeichen(y) for y in x]
+    if isinstance(x, dict):
+        return {_ein_zeichen(k): _ein_zeichen(y) for k, y in x.items()}
+    if not isinstance(x, str):
+        return x
+    aus, hoch = [], 0
+    for z in x:
+        n = ord(z)
+        if hoch and 0xDC00 <= n < 0xE000:
+            aus[-1] = chr(0x10000 + ((hoch - 0xD800) << 10) + n - 0xDC00)
+        else:
+            aus.append(z)
+        hoch = n if 0xD800 <= n < 0xDC00 else 0
+    return "".join(aus)
+
+
+def _lies_json(roh):
+    d = _json.loads(roh)
+    return _ein_zeichen(d) if MP and (b"\\ud" in roh or b"\\uD" in roh) else d
+
+
 # --- Abrufe ------------------------------------------------------------------------------------------
 class ClientSession:
     """Hält Verbindungen offen, weil der Aufbau einer verschlüsselten Verbindung den ESP32 Sekunden kostet."""
@@ -466,7 +490,7 @@ class Antwort:
         raise ClientError("Antwort zu groß")
 
     async def json(self, content_type=None):
-        return _json.loads(await _frist(self._alles(), self._rest_ms()))
+        return _lies_json(await _frist(self._alles(), self._rest_ms()))
 
     def raise_for_status(self):
         if self.status >= 400:

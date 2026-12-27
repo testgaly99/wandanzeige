@@ -4,7 +4,10 @@ import hashlib
 from datetime import date, datetime
 
 from wandanzeige import einstellungen as ein
+from wandanzeige import kern
 
+# was hier ersetzt wird; test_start.py braucht in CPython wieder das Echte
+ECHT = [(m, n, getattr(m, n)) for m, n in ((ein, "lade_zustand"), (ein, "speichere_zustand"), (ein, "speichere"), (kern, "asyncio"))]
 # kein Plattenzugriff: beide Fassungen starten ohne Zustand und schreiben nichts
 ein.lade_zustand = lambda pfad: {}
 ein.speichere_zustand = lambda pfad, daten: None
@@ -18,6 +21,21 @@ def warte(c):
             c.send(None)
     except StopIteration as e:
         return e.value
+
+
+class _Sofort:
+    """asyncio für den Kern: ohne Ereignisschleife läuft die Sende-Aufgabe des Pixoo sofort zu Ende."""
+
+    @staticmethod
+    def create_task(c):
+        warte(c)
+
+    @staticmethod
+    async def sleep(s):
+        pass
+
+
+kern.asyncio = _Sofort
 
 
 def norm(x):

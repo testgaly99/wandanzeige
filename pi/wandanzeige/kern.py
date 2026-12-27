@@ -5,11 +5,13 @@
 Frische-Anzeige wird „veraltet“. Rechnen und Vergleichen nur über UTC, Berlin nur für Anzeige und Wanduhr.
 Im Log steht nur der Typ einer Ausnahme (Texte von aiohttp enthalten URLs mit Geheimnissen).
 """
+import asyncio
 import copy
 import dataclasses
 import json
 import logging
 import re
+import time as time_
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -26,7 +28,7 @@ from .einstellungen_api import EinmalCode, qr_svg
 from .kontingente import Kontingent, standard_kontingente
 from .pixoo import HERZSCHLAG, PixooAttrappe, adresse_aus
 from .pixoo_abfahrten import sichtbare_zeilen
-from .pixoo_bild import rendere_folge
+from .pixoo_bild import rendere_schritte
 from .modelle import (BERLIN, UTC, Abfahrt, Abschnitt, Ansicht, KontingentErschoepft, Ort, Status,
                       Verbindung, losgehzeit, status_aus, status_text, zu_berlin)
 from .quellen import QuelleFehler
@@ -191,12 +193,17 @@ class Kern:
         self.todos = None
         self._wetter, self._wetter_ort, self._wetter_ab = None, None, None  # Wert, Koordinaten, nächster Versuch
         self._pixoo_bilder = (None, None)  # (Daten und Kürzel, Einzelbilder): gleiche Daten nicht neu malen
+        self._himmel_je_minute = (None, None)  # ((Minute, Ort), Wert): die Rechnung dauert auf dem ESP32
+        self._pixoo_aufgabe = None  # sendet neben dem Takt: eine bewegte Ansicht dauert am Gerät 12 s
+        self._pixoo_vor = []  # einmalige Aufrufe, vor dem nächsten Bild (Summer, alte Tafel aus)
+        self._pixoo_soll = None  # neuester Auftrag (jetzt, Adresse, Token, (Daten, Kürzel)); ältere zählen nicht mehr
         self._letzter, self._erfolg, self._ausfall_seit = {}, {}, {}
         self._fahrt_letzte, self._fahrt_erfolg, self._orte = {}, {}, {}
         self._temp_h = OrderedDict()  # Reihenfolge der Hinweise; dicts sind in MicroPython ungeordnet
         self._bildschirm, self._bildschirm_versuch, self._bildschirm_am = None, None, None
+        self._bildschirm_wahl = 0  # zählt jeden Wechsel von Methode oder Adresse
         self.bruecke_verbunden, self.bruecke_seit, self._jetzt = False, None, None
-        self._geschrieben = None
+        self._geschrieben, self._takt_beginn = None, 0
         self._lade_zustand()
 
     @classmethod
@@ -277,6 +284,10 @@ class Kern:
         return self._sitzung
 
     async def schliesse(self):
+        a = self._pixoo_aufgabe
+        if a is not None and not a.done():
+            a.cancel()
+            await asyncio.gather(a, return_exceptions=True)
         if self._sitzung is not None and hasattr(self._sitzung, "close"):
             await self._sitzung.close()
 
@@ -327,15 +338,24 @@ class Kern:
     # --- Takt ----------------------------------------------------------------------
     async def takt(self, jetzt: datetime) -> None:
         self._jetzt = jetzt
-        schritte = (self._schlaf_pruefen, self._ablaufen, self._feste_laden, self._abrufe, self._fahrten_abfragen,
-                    self._ueberwachen, self._qr_ohne_passwort) if self.uhr_gestellt else ()
+        self._takt_beginn = time_.monotonic()  # nur Abstandsmessung, keine Fachzeit
+        # Die Tafel zuerst: nur so liegt zwischen zwei Anfragen wirklich eine Minute (Zusage an die DB). Dann die Fahrten:
+        # eine Warnung wartet nicht auf Kalender oder Aufgaben
+        schritte = (self._schlaf_pruefen, self._ablaufen, self._feste_laden, self._tafel, self._fahrten_abfragen,
+                    self._abrufe, self._ueberwachen, self._qr_ohne_passwort) if self.uhr_gestellt else ()
         # das Wetter zuletzt: ein langsamer Dienst verzögert weder Warnung noch Bild
         for schritt in (*schritte, self._bildschirm_pflegen, self._pixoo_zeichnen, self._hole_wetter):
             try:
                 await schritt(jetzt)
             except Exception as x:  # der Takt darf nie sterben
                 log.warning("Takt: %s in %s", type(x).__name__, schritt.__name__)
+            await asyncio.sleep(0)  # der ESP32 rechnet lange: dazwischen darf ein Alexa-Befehl antworten
         self._speichere()
+
+    def _spaet(self) -> bool:
+        """Hängen viele Dienste zugleich, beginnt dieser Takt nichts Neues mehr; es bleibt fällig und kommt im nächsten.
+        Sonst dauerte er Minuten, und der ESP32 startet nach 120 s ohne fertigen Takt neu."""
+        return time_.monotonic() - self._takt_beginn > 30
 
     async def _schlaf_pruefen(self, jetzt):
         """Wanduhr: Um schlaf_ab (01:00) endet der „Tag“; Route und Abfahrten von gestern werden geschlossen,
@@ -385,15 +405,18 @@ class Kern:
             self._entferne(f.id)
         self._feste_am = None
 
+    async def _tafel(self, jetzt):
+        if brauche_abruf("abfahrten", self._ansicht(jetzt), self._letzter.get("abfahrten"), jetzt, self.einstellungen):
+            await self._hole_abfahrten_alle(jetzt)
+
     async def _abrufe(self, jetzt):
         a = self._ansicht(jetzt)
         e = self.einstellungen
-        plan = (("abfahrten", self._hole_abfahrten_alle, True),
-                ("kalender", self._hole_kalender, bool(self._kalender_urls())),
+        plan = (("kalender", self._hole_kalender, bool(self._kalender_urls())),
                 ("todos", self._hole_todos, bool(self.geheimnisse.get("todoist_token") and e["todoist_projekt"])),
                 ("route", self._hole_route, self.route is not None))
         for q, hole, konfiguriert in plan:
-            if konfiguriert and brauche_abruf(q, a, self._letzter.get(q), jetzt, e):
+            if konfiguriert and not self._spaet() and brauche_abruf(q, a, self._letzter.get(q), jetzt, e):
                 self._letzter[q] = jetzt
                 await hole(jetzt)
 
@@ -408,6 +431,8 @@ class Kern:
         ort = self._koordinaten()
         if not self.einstellungen["wetter"] or ort is None \
                 or self._ansicht(jetzt) in (Ansicht.SCHLAF, Ansicht.UHR_WIRD_GESTELLT):
+            return
+        if self._spaet():
             return
         if ort != self._wetter_ort:  # neue Heimat: das alte Wetter gilt nicht mehr
             self._wetter, self._wetter_ort = None, ort
@@ -703,8 +728,13 @@ class Kern:
 
     async def _fahrten_abfragen(self, jetzt):
         self._aufraeumen(jetzt)
-        for f in list(self.fahrten):
-            if not self._faellig(f, jetzt):
+        nie = datetime(2000, 1, 1, tzinfo=UTC)
+        # die am längsten nicht abgefragte zuerst: sonst käme bei hängenden Diensten die letzte nie dran
+        for f in sorted(self.fahrten, key=lambda f: _u(self._fahrt_letzte.get(f.id, nie))):
+            if self._spaet():
+                return
+            await asyncio.sleep(0)  # je Fahrt rechnet der ESP32 über 0,1 s
+            if not any(x is f for x in self.fahrten) or not self._faellig(f, jetzt):  # inzwischen beendet
                 continue
             self._fahrt_letzte[f.id] = jetzt
             neu = await self._neu(f, jetzt)
@@ -747,6 +777,13 @@ class Kern:
         kan = kanaele(ev, self.einstellungen, self.kontingente, jetzt, gemeldet=self.gemeldet,
                       unterwegs="UNTERWEGS" in f.gemeldet)
         self._speichere()
+        e = self.einstellungen
+        if ev.art == "WARNUNG_START" and "bildschirm" in kan and e["bildschirm_methode"] == "pixoo" and e["pixoo"]["summer"]:
+            adresse, token = self._pixoo_ziel()
+            if adresse:
+                self._pixoo_vor.append(lambda: self.pixoo.summer(self._sitz(), adresse, token))
+                self._pixoo_los()
+        await self.bild_jetzt(jetzt)  # vor den Meldungen: hängt deren Dienst, zeigt die Tafel die Warnung trotzdem
         titel = {"WARNUNG_START": "Zeit zum Losgehen", "PLAN_B": "Plan B", "KEINE_VERBINDUNG": "Keine Verbindung",
                  "VERSPAETUNG": "Änderung", "ERHOLUNG": "Verbindung klappt wieder"}.get(ev.art, "Wandanzeige")
         if "handy" in kan:
@@ -756,53 +793,98 @@ class Kern:
         for k in ("lampen", "ansage"):
             if k in kan:
                 await self._monkey(k, jetzt, text=ev.text if k == "ansage" else None)  # D-136: Alexa spricht den Warntext
-        e = self.einstellungen
-        if ev.art == "WARNUNG_START" and "bildschirm" in kan and e["bildschirm_methode"] == "pixoo" and e["pixoo"]["summer"]:
-            adresse, token = self._pixoo_ziel()
-            if adresse:
-                await self.pixoo.summer(self._sitz(), adresse, token)
 
     def _pixoo_ziel(self) -> tuple[Optional[str], Optional[str]]:
         return adresse_aus(self.einstellungen), self.geheimnisse.get("pixoo_token") or None
 
     async def _bildschirm_pflegen(self, jetzt):
-        an = ans.bildschirm_an(self._ansicht(jetzt))
         methode = self.einstellungen["bildschirm_methode"]
+        if methode != "pixoo":  # den Pixoo schaltet die Sende-Aufgabe, damit nach „aus“ kein altes Bild mehr kommt
+            an = ans.bildschirm_an(self._ansicht(jetzt))
+            await self._schalte(an, jetzt, methode, lambda: self.aus.schalte_bildschirm(an, methode))
+
+    async def _schalte(self, an, jetzt, methode, tu):
         if self._bildschirm_versuch and _u(jetzt) - _u(self._bildschirm_versuch) < timedelta(seconds=60):
             return
         # ein stromlos gewesener Pixoo wacht eingeschaltet auf: „aus“ regelmäßig wiederholen
         if an == self._bildschirm and (an or methode != "pixoo"
                                        or timedelta(0) <= _u(jetzt) - _u(self._bildschirm_am) < HERZSCHLAG):
             return
-        if methode == "pixoo":
-            adresse, token = self._pixoo_ziel()
-            ok = adresse is not None and await self.pixoo.schalte(self._sitz(), adresse, token, an)
-            if ok and not an:  # nachts wird nicht gezeichnet: nur so endet ein Ausfall vor dem Morgen
-                self._ok("pixoo", jetzt)
-        else:
-            ok = await self.aus.schalte_bildschirm(an, methode)
+        wahl = self._bildschirm_wahl
+        ok = await tu()
+        if wahl != self._bildschirm_wahl:
+            return  # inzwischen gilt ein anderer Bildschirm: sein Zustand ist noch unbekannt
         if ok:
             self._bildschirm, self._bildschirm_versuch, self._bildschirm_am = an, None, jetzt
         else:
             self._bildschirm_versuch = jetzt  # nach einem Fehlschlag höchstens einmal je Minute
+        if ok and not an and methode == "pixoo":  # nachts wird nicht gezeichnet: nur so endet ein Ausfall vor dem Morgen
+            self._ok("pixoo", jetzt)
 
     async def _pixoo_zeichnen(self, jetzt):
+        """Gibt nur den Auftrag ab; schalten, zeichnen und senden übernimmt `_pixoo_senden`."""
         e = self.einstellungen
         adresse, token = self._pixoo_ziel()
         if e["bildschirm_methode"] != "pixoo" or adresse is None:
             self._ausfall_seit.pop("pixoo", None)  # sonst meldete ein späteres Einschalten einen alten Ausfall
+            self._pixoo_soll = None
             return
-        quelle = (self.pixoo_daten(jetzt), e["pixoo"]["kuerzel"])
+        # im Schlaf ohne Rechnen: das Ausschalten darf an nichts anderem scheitern
+        daten = {"ansicht": Ansicht.SCHLAF.value, "abfahrten": None} if self._ansicht(jetzt) is Ansicht.SCHLAF \
+            else self.pixoo_daten(jetzt)
+        self._pixoo_soll = (jetzt, adresse, token, (daten, e["pixoo"]["kuerzel"]))
+        self._pixoo_los()
+
+    async def bild_jetzt(self, jetzt):
+        """Nach einem Befehl oder einer Warnung: Das neue Bild wartet nicht auf das Ende des Takts mit seinen Abrufen."""
+        try:
+            await self._pixoo_zeichnen(jetzt)
+        except Exception as x:
+            log.warning("Pixoo: %s", type(x).__name__)
+
+    def _pixoo_los(self):
+        if self._pixoo_aufgabe is None or self._pixoo_aufgabe.done():
+            self._pixoo_aufgabe = asyncio.create_task(self._pixoo_senden())
+
+    async def _pixoo_senden(self):
+        """Einzige Stelle, die mit dem Pixoo spricht, eins nach dem anderen; endet, wenn nichts mehr ansteht."""
+        while self._pixoo_vor or self._pixoo_soll:
+            try:
+                if self._pixoo_vor:
+                    await self._pixoo_vor.pop(0)()
+                else:
+                    auftrag, self._pixoo_soll = self._pixoo_soll, None
+                    await self._pixoo_auftrag(*auftrag)
+            except Exception as x:
+                log.warning("Pixoo: %s", type(x).__name__)
+
+    async def _pixoo_auftrag(self, jetzt, adresse, token, quelle):
+        def art(adresse, daten):  # ein bloßer Minutenwechsel gehört nicht dazu
+            return adresse, daten["ansicht"], (daten["abfahrten"] or {}).get("filter_text")
+
+        def ueberholt():
+            neu = self._pixoo_soll
+            return bool(self._pixoo_vor) or neu is not None and art(neu[1], neu[3][0]) != art(adresse, quelle[0])
+        an = quelle[0]["ansicht"] != Ansicht.SCHLAF.value
+        await self._schalte(an, jetzt, "pixoo", lambda: self.pixoo.schalte(self._sitz(), adresse, token, an))
+        if ueberholt():
+            return
         if quelle != self._pixoo_bilder[0]:
-            self._pixoo_bilder = (quelle, rendere_folge(*quelle))
+            for bilder in rendere_schritte(*quelle):
+                await asyncio.sleep(0)
+            self._pixoo_bilder = (quelle, bilder)
         bilder = self._pixoo_bilder[1]
         if bilder is None:  # Schlaf: das Gerät ist aus
             return
-        if not await self.pixoo.zeige(self._sitz(), adresse, token, bilder, jetzt):
+        gezeigt = await self.pixoo.zeige(self._sitz(), adresse, token, bilder, jetzt, ueberholt)
+        if gezeigt is None:
+            return
+        if not gezeigt:
             if self.uhr_gestellt:  # mit falscher Uhr sähe der Ausfall später stundenlang aus
                 self._ausfall_seit.setdefault("pixoo", jetzt)  # den Grund loggt `Pixoo` selbst
             return
         self._ok("pixoo", jetzt)
+        e = self.einstellungen
         nacht = ans.ist_schlafenszeit(jetzt, e, None)
         # nach `zeige` (R-PX-11): dort vergisst `Pixoo` alle 5 Min. und bei Fehlschlag die gemerkte Helligkeit
         await self.pixoo.helligkeit(self._sitz(), adresse, token,
@@ -818,6 +900,8 @@ class Kern:
                 "pixoo": self.einstellungen["bildschirm_methode"] == "pixoo" and self._pixoo_ziel()[0] is not None}
 
     async def _ueberwachen(self, jetzt):
+        if self._spaet():
+            return
         benoetigt = self._benoetigt(jetzt)
         status = [{"name": n, "titel": TITEL[n], "ok": n not in self._ausfall_seit, "seit": self._ausfall_seit.get(n),
                    "benoetigt": benoetigt[n]} for n in QUELLEN_NAMEN]
@@ -919,9 +1003,12 @@ class Kern:
             self._feste_neu()
             self._speichere()
         if (methode, adresse) != (neu["bildschirm_methode"], adresse_aus(neu)):  # R-PX-18
+            self._pixoo_soll = None
             if methode == "pixoo" and adresse:  # sonst leuchtet die alte Tafel mit dem letzten Bild weiter
-                await self.pixoo.schalte(self._sitz(), adresse, token, False)
+                self._pixoo_vor.append(lambda: self.pixoo.schalte(self._sitz(), adresse, token, False))
+                self._pixoo_los()
             self._bildschirm = self._bildschirm_versuch = None  # der nächste Takt schaltet das neue Ziel
+            self._bildschirm_wahl += 1
         return copy.deepcopy(neu)
 
     async def setze_geheimnis(self, name, wert):
@@ -1078,14 +1165,18 @@ class Kern:
 
     def _himmel(self, jetzt) -> dict:
         jetzt, ort = _min(jetzt), self._koordinaten()  # je Minute: sonst malt der Pixoo in der Dämmerung dauernd neu
+        if self._himmel_je_minute[0] == (jetzt, ort):
+            return self._himmel_je_minute[1]
         if ort:
             hoehe, vormittag = himmel.sonnenstand(jetzt, *ort)
         else:  # ohne Standort: Tag von 8 bis 18 Uhr
             stunde = jetzt.astimezone(BERLIN).hour
             hoehe, vormittag = (20 if 8 <= stunde < 18 else -20), stunde < 12
         lauf = himmel.finsternis(jetzt)
-        return {"hoehe": round(hoehe, 1), "vormittag": vormittag, "mond": round(himmel.mondphase(jetzt), 2),
-                "finsternis": None if lauf is None else round(lauf, 2)}
+        self._himmel_je_minute = ((jetzt, ort), {
+            "hoehe": round(hoehe, 1), "vormittag": vormittag, "mond": round(himmel.mondphase(jetzt), 2),
+            "finsternis": None if lauf is None else round(lauf, 2)})
+        return self._himmel_je_minute[1]
 
     def _wetter_block(self, jetzt) -> Optional[dict]:
         w = self._wetter

@@ -19,9 +19,8 @@ MARKE = "# übersetzt von uebersetze.py, nicht ändern\n"
 
 NUR_PI = {"__main__.py", "server.py", "sicherung.py"}
 NUR = {"einstellungen_api.py": {"EinmalCode"}}  # der Rest ist die Einstellungsseite
-# Funktionen, die vorerst Attrappen sind: Schreiben auf den Speicher, Einstellungsseite
-ATTRAPPEN = {"einstellungen.py": {"_atomar_schreiben": "pass", "_sichere_vor_schreiben": "pass",
-                                  "_sichere_kaputt": "pass", "_kopiere_kaputt": "pass", "_kaputt_ziel": "pass"}}
+# Funktionen mit anderem Rumpf: LittleFS schreibt ohne tempfile, fsync und Dateirechte
+RUEMPFE = {"einstellungen.py": {"_atomar_schreiben": "from geraet.speicher import schreibe\nschreibe(pfad, daten)"}}
 ZUSATZ = {"einstellungen_api.py": "def qr_svg(url):\n    return ''\n"}
 
 # Eingebaute Module der Firmware ESP32_GENERIC_S3-SPIRAM_OCT und ihre Namen (soweit hier brauchbar).
@@ -42,7 +41,8 @@ FIRMWARE = {modul: set(namen.split()) for modul, namen in {
             "floor fmod frexp gamma inf isclose isfinite isinf isnan ldexp lgamma log log10 log2 modf nan pi pow "
             "radians sin sinh sqrt tan tanh tau trunc",
     "micropython": "const",
-    "os": "chdir getcwd ilistdir listdir mkdir mount remove rename rmdir sep stat statvfs umount unlink urandom",
+    "os": "chdir getcwd ilistdir listdir mkdir mount remove rename rmdir sep stat statvfs umount unlink urandom "
+          "replace",  # ersetzt der Übersetzer
     "random": "choice getrandbits randint random randrange seed uniform",
     "re": "compile match search sub",
     "ssl": "CERT_NONE CERT_REQUIRED PROTOCOL_TLS_CLIENT SSLContext",
@@ -71,7 +71,7 @@ ERSETZT = {"upper", "lower", "casefold", "ljust", "rjust", "zfill", "translate",
            "strftime", "isdecimal"}
 VERBOTEN = {"sort", "title", "capitalize", "swapcase", "isalnum", "isupper", "islower", "isprintable",
             "isnumeric", "isidentifier", "istitle", "isalpha", "isspace", "groups", "start", "format_map", "expandtabs", "bit_length", "fullmatch",
-            "is_relative_to", "with_name", "end", "span", "add_done_callback"}
+            "is_relative_to", "end", "span", "add_done_callback"}
 KNOTEN = set("""Module FunctionDef AsyncFunctionDef ClassDef Return Delete Assign AugAssign AnnAssign For AsyncFor
 While If With AsyncWith Raise Try Assert Import ImportFrom Nonlocal Global Expr Pass Break Continue BoolOp NamedExpr
 BinOp UnaryOp Lambda IfExp Dict Set ListComp SetComp DictComp GeneratorExp Await Yield YieldFrom Compare Call
@@ -362,7 +362,7 @@ class Uebersetzer(ast.NodeTransformer):
         return n
 
     def visit_Attribute(self, n):
-        if ast.unparse(n) == "time.monotonic":
+        if n.attr == "monotonic":  # auch bei „import time as …“
             return ast.Attribute(ast.Name("_h", ast.Load()), "monotonic", n.ctx)
         self.generic_visit(n)
         return n
@@ -426,6 +426,8 @@ class Uebersetzer(ast.NodeTransformer):
             n.func = _h("sortiert").func
         elif name == "json.dumps" and n.keywords:
             n.func = _h("dumps").func
+        elif name == "os.replace":
+            n.func = _h("ersetze").func
         elif name == "str.maketrans":
             return n.args[0]
         elif isinstance(n.func, ast.Attribute) and n.func.attr in ERSETZT:
@@ -461,7 +463,7 @@ def _module():
 
 def _namen_in(modul):
     """Namen eines eingebauten Moduls (feste Liste) oder eines Ersatzmoduls (aus seiner Datei gelesen)."""
-    pfad = ERSATZ.joinpath(*modul.split("."))
+    pfad = (HIER if modul.startswith(GERAET.name + ".") else ERSATZ).joinpath(*modul.split("."))
     datei = pfad / "__init__.py" if pfad.is_dir() else pfad.with_name(pfad.name + ".py")
     if not datei.is_file():
         return FIRMWARE.get(modul, set())
@@ -482,8 +484,8 @@ def uebersetze_text(quelltext, datei):
     if datei in NUR:
         baum = _auswahl(baum, NUR[datei])
     for k in ast.walk(baum):  # vor dem Prüfen: was ersetzt wird, muss nicht übersetzbar sein
-        if isinstance(k, (ast.FunctionDef, ast.AsyncFunctionDef)) and k.name in ATTRAPPEN.get(datei, {}):
-            k.body = ast.parse(ATTRAPPEN[datei][k.name]).body
+        if isinstance(k, (ast.FunctionDef, ast.AsyncFunctionDef)) and k.name in RUEMPFE.get(datei, {}):
+            k.body = ast.parse(RUEMPFE[datei][k.name]).body
     u.pruefe(baum)
     baum = ast.fix_missing_locations(u.visit(baum))
     return MARKE + "import _h\n" + ast.unparse(baum) + "\n" + ZUSATZ.get(datei, "")

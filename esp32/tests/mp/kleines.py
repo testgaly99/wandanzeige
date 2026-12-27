@@ -181,8 +181,16 @@ def pfad_als_schluessel():
     return len({Path("/x/a"), Path("/x/a"), Path("/x/b")})
 
 
-def emoji(titel):
-    return [pixoo_bild.normalisiere(t) for t in titel]
+def emoji(texte):
+    """JSON-Texte, gelesen wie eine Antwort aus dem Netz; je Zeichen seine Nummer, damit kein Weg sie verfälscht."""
+    from geraet import netz
+    return [[[ord(z) for z in w] for w in (d["titel"], d["liste"][0])] + [pixoo_bild.normalisiere(d["titel"])]
+            for d in (netz._lies_json(t.encode()) for t in texte)]
+
+
+def passwort():
+    import unicodedata
+    return [ord(z) for z in unicodedata.normalize("NFC", "a\ude00b")]
 
 
 def protokoll():

@@ -190,6 +190,9 @@ class Path:
         index = -len(self.suffix) or None
         return Path(self._path[:index] + suffix)
 
+    def with_name(self, name):
+        return self.parent / name
+
     def expanduser(self):
         if self._path == "~" or self._path.startswith("~" + _SEP):
             return Path(os.getenv("HOME") + self._path[1:])

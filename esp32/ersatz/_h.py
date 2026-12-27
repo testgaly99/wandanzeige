@@ -1,6 +1,7 @@
 """Helfer, die der Übersetzer in den Code setzt, wo MicroPython sich anders verhält als CPython."""
 import asyncio
 import json
+import os
 import time
 
 TimeoutError = asyncio.TimeoutError  # den eingebauten Namen gibt es dort nicht
@@ -60,6 +61,10 @@ def enum(klasse, namen):
         glied = object.__new__(klasse)
         glied.name, glied.value = n, getattr(klasse, n)
         setattr(klasse, n, glied)
+
+
+def ersetze(von, nach):
+    os.rename(str(von), str(nach))  # ersetzt auch ein vorhandenes Ziel; Path kennt rename dort nicht
 
 
 def strftime(d, f):

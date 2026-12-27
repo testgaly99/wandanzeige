@@ -46,6 +46,22 @@ def hm(h, m, s=0, tag=1):
     return datetime(2027, 3, tag, h, m, s, tzinfo=BERLIN)
 
 
+async def gesendet(k):
+    """Wartet, bis die Sende-Aufgabe des Pixoo fertig ist (der Takt wartet nie darauf)."""
+    if k._pixoo_aufgabe is not None:
+        await k._pixoo_aufgabe
+
+
+async def takt(k, jetzt):
+    await k.takt(jetzt)
+    await gesendet(k)
+
+
+async def speichere(k, teil):
+    await k.speichere_einstellungen(teil)
+    await gesendet(k)
+
+
 def unter(tmp_path, name):
     (tmp_path / name).mkdir()
     return tmp_path / name
@@ -96,7 +112,7 @@ def taktet(a, von, bis, schritt_s=30):
     async def lauf():
         t = von
         while t <= bis:
-            await a.kern.takt(t)
+            await takt(a.kern, t)
             t += timedelta(seconds=schritt_s)
     r(lauf())
 
@@ -1512,49 +1528,49 @@ def kern_mit(tmp_path, einst, **kw):
 def test_pixoo_bekommt_bild_nur_bei_methode_pixoo(tmp_path):
     a = PixooAttrappe()
     k = kern_mit(tmp_path, PIX, pixoo=a)
-    r(k.takt(hm(7, 5)))
+    r(takt(k, hm(7, 5)))
     assert a.protokoll == [("an", True), ("bild", 12288), ("helligkeit", 90)]  # Reihenfolge: R-PX-11
     a2 = PixooAttrappe()
     k2 = kern_mit(unter(tmp_path, "b"), {**PIX, "bildschirm_methode": "schwarz"}, pixoo=a2)
-    r(k2.takt(hm(7, 5)))
+    r(takt(k2, hm(7, 5)))
     assert not a2.protokoll
 
 
 def test_pixoo_schlaf_aus_und_nachts_dunkel(tmp_path):
     a = PixooAttrappe()
     k = kern_mit(tmp_path, {**PIX, "schlaf_ab": "01:00", "spaetestens_wach": "06:00"}, pixoo=a)
-    r(k.takt(hm(3, 0)))                                   # Schlaf: aus, kein Bild
+    r(takt(k, hm(3, 0)))                                   # Schlaf: aus, kein Bild
     assert ("an", False) in a.protokoll and ("bild", 12288) not in a.protokoll
     k.geweckt_am = hm(3, 1)
-    r(k.takt(hm(3, 1)))                                   # geweckt (D-18): an, Nachthelligkeit, Bild
+    r(takt(k, hm(3, 1)))                                   # geweckt (D-18): an, Nachthelligkeit, Bild
     assert ("an", True) in a.protokoll and ("helligkeit", 10) in a.protokoll and ("bild", 12288) in a.protokoll
 
 
 def test_pixoo_schlaf_wiederholt_aus_alle_5_min(tmp_path):
     a = PixooAttrappe()
     k = kern_mit(tmp_path, PIX, pixoo=a)
-    r(k.takt(hm(3, 0)))
-    r(k.takt(hm(3, 4, 59)))
+    r(takt(k, hm(3, 0)))
+    r(takt(k, hm(3, 4, 59)))
     assert a.protokoll == [("an", False)]
-    r(k.takt(hm(3, 5)))
+    r(takt(k, hm(3, 5)))
     assert a.protokoll == [("an", False), ("an", False)]
 
 
 def test_pixoo_summer_bei_warnung_start(tmp_path):
     a = PixooAttrappe()
     auf = route_gestartet(tmp_path, einst=PIX, pixoo=a)
-    r(auf.kern.takt(hm(11, 30)))
+    r(takt(auf.kern, hm(11, 30)))
     assert ("summer",) not in a.protokoll
-    r(auf.kern.takt(hm(11, 57)))
+    r(takt(auf.kern, hm(11, 57)))
     assert a.protokoll.count(("summer",)) == 1
     k2 = auf.neustart()
-    r(k2.takt(hm(11, 58)))
+    r(takt(k2, hm(11, 58)))
     assert a.protokoll.count(("summer",)) == 1  # nach Neustart nicht noch einmal (R15)
     for name, einst in (("ohne_summer", {**PIX, "pixoo": {**PIX["pixoo"], "summer": False}}),
                         ("ohne_bildschirm", {**PIX, "kanaele": {**STANDARD["kanaele"], "bildschirm": False}})):
         b = PixooAttrappe()
         auf = route_gestartet(unter(tmp_path, name), einst=einst, pixoo=b)
-        r(auf.kern.takt(hm(11, 57)))
+        r(takt(auf.kern, hm(11, 57)))
         assert len(auf.handys()) == 1 and ("summer",) not in b.protokoll, name
 
 
@@ -1563,7 +1579,7 @@ def test_pixoo_ausfall_meldet_nach_30_min_aufs_handy(tmp_path):
     aus = ausgaenge.Attrappe()
     k = kern_mit(tmp_path, PIX, pixoo=a, ausgaenge=aus)
     for m in range(0, 37, 5):  # die Überwachung meldet erst nach mehr als 30 Min.
-        r(k.takt(hm(7, m)))
+        r(takt(k, hm(7, m)))
     assert any(e[0] == "handy" and "Pixoo" in e[2] for e in aus.protokoll)
 
 
@@ -1588,10 +1604,10 @@ def test_pixoo_fehlschlag_ohne_gestellte_uhr_ist_kein_ausfall(tmp_path):
 def test_pixoo_ausfall_endet_mit_dem_ausschalten(tmp_path):
     p = PixooAttrappe(antwortet=False)
     a = Aufbau(tmp_path, einst=PIX, pixoo=p)
-    r(a.kern.takt(hm(0, 58)))
+    r(takt(a.kern, hm(0, 58)))
     assert _pixoo_ok(a.kern, hm(0, 58)) is False
     p.antwortet = True
-    r(a.kern.takt(hm(1, 0)))  # Schlaf: gezeichnet wird bis zum Morgen nicht mehr
+    r(takt(a.kern, hm(1, 0)))  # Schlaf: gezeichnet wird bis zum Morgen nicht mehr
     assert p.protokoll == [("an", False)] and _pixoo_ok(a.kern, hm(1, 0)) is True
 
 
@@ -1599,13 +1615,13 @@ def test_pixoo_ausfall_endet_mit_dem_ausschalten(tmp_path):
                          ids=["andere_methode", "ohne_adresse"])
 def test_pixoo_ausfall_endet_wenn_er_nicht_mehr_benutzt_wird(tmp_path, teil):
     a = Aufbau(tmp_path, einst=PIX, pixoo=PixooAttrappe(antwortet=False))
-    r(a.kern.takt(hm(7, 5)))
+    r(takt(a.kern, hm(7, 5)))
     assert _pixoo_ok(a.kern, hm(7, 5)) is False
-    r(a.kern.speichere_einstellungen(teil))
-    r(a.kern.takt(hm(7, 6)))
+    r(speichere(a.kern, teil))
+    r(takt(a.kern, hm(7, 6)))
     assert _pixoo_ok(a.kern, hm(7, 6)) is True
-    r(a.kern.speichere_einstellungen({k: PIX[k] for k in teil}))
-    r(a.kern.takt(hm(8, 0)))  # wieder eingeschaltet: der Ausfall von 07:05 zählt nicht mit
+    r(speichere(a.kern, {k: PIX[k] for k in teil}))
+    r(takt(a.kern, hm(8, 0)))  # wieder eingeschaltet: der Ausfall von 07:05 zählt nicht mit
     assert _pixoo_meldungen(a) == []
 
 
@@ -1628,11 +1644,11 @@ def test_pixoo_nachts_stromlos_bekommt_morgens_die_helligkeit(tmp_path):  # R-PX
 def test_wechsel_von_pixoo_schaltet_die_tafel_aus(tmp_path):  # R-PX-18
     p = PixooAttrappe()
     a = Aufbau(tmp_path, einst=PIX, pixoo=p)
-    r(a.kern.takt(hm(7, 5)))
+    r(takt(a.kern, hm(7, 5)))
     p.protokoll.clear()
-    r(a.kern.speichere_einstellungen({"fussweg_min": 9, "pixoo": PIX["pixoo"], "bildschirm_methode": "pixoo"}))
+    r(speichere(a.kern, {"fussweg_min": 9, "pixoo": PIX["pixoo"], "bildschirm_methode": "pixoo"}))
     assert p.protokoll == []  # nichts davon hat sich geändert
-    r(a.kern.speichere_einstellungen({"bildschirm_methode": "schwarz"}))
+    r(speichere(a.kern, {"bildschirm_methode": "schwarz"}))
     taktet(a, hm(7, 6), hm(7, 20), 60)
     assert p.protokoll == [("an", False)]
     assert ("bildschirm", True, "schwarz") in a.aus.protokoll
@@ -1641,10 +1657,10 @@ def test_wechsel_von_pixoo_schaltet_die_tafel_aus(tmp_path):  # R-PX-18
 def test_wechsel_zu_pixoo_schaltet_die_tafel_ein(tmp_path):  # R-PX-18
     p = PixooAttrappe()
     a = Aufbau(tmp_path, einst={**PIX, "bildschirm_methode": "schwarz"}, pixoo=p)
-    r(a.kern.takt(hm(7, 5)))
-    r(a.kern.speichere_einstellungen({"bildschirm_methode": "pixoo"}))
+    r(takt(a.kern, hm(7, 5)))
+    r(speichere(a.kern, {"bildschirm_methode": "pixoo"}))
     assert p.protokoll == []
-    r(a.kern.takt(hm(7, 6)))
+    r(takt(a.kern, hm(7, 6)))
     assert p.protokoll == [("an", True), ("bild", 12288), ("helligkeit", 90)]
 
 
@@ -1654,10 +1670,10 @@ def test_neue_pixoo_adresse_alte_aus_neue_sofort_an(tmp_path, alt_antwortet):  #
     alt, neu = "http://192.168.1.50:80/post", "http://192.168.1.51:80/post"
     a.sitz.antworte(alt, json={"error_code": 0}, fehler=None if alt_antwortet else OSError())
     a.sitz.antworte(neu, json={"error_code": 0})
-    r(a.kern.takt(hm(7, 5)))
+    r(takt(a.kern, hm(7, 5)))
     a.sitz.aufrufe.clear()
-    r(a.kern.speichere_einstellungen({"pixoo": {**PIX["pixoo"], "ip": "192.168.1.51"}}))
-    r(a.kern.takt(hm(7, 5, 5)))  # auch nach einem Fehlschlag an der alten Adresse ohne Wartezeit
+    r(speichere(a.kern, {"pixoo": {**PIX["pixoo"], "ip": "192.168.1.51"}}))
+    r(takt(a.kern, hm(7, 5, 5)))  # auch nach einem Fehlschlag an der alten Adresse ohne Wartezeit
     an_aus = [(x["url"], x["body"]["OnOff"]) for x in a.sitz.aufrufe
               if x["url"] in (alt, neu) and x["body"]["Command"] == "Channel/OnOffScreen"]
     assert an_aus == [(alt, 0), (neu, 1)] and _pixoo_ok(a.kern, hm(7, 5, 5)) is True
@@ -1668,7 +1684,7 @@ def test_pixoo_ohne_adresse_weder_aufruf_noch_ausfall(tmp_path):
     a = PixooAttrappe()
     k = kern_mit(tmp_path, {**PIX, "pixoo": {**STANDARD["pixoo"]}}, pixoo=a)
     for m in range(0, 37, 5):
-        r(k.takt(hm(7, m)))
+        r(takt(k, hm(7, m)))
     assert not a.protokoll and "pixoo" not in k._ausfall_seit
     assert {q["name"]: q["benoetigt"] for q in k.status(hm(7, 35))["quellen"]}["pixoo"] is False
 
@@ -1676,13 +1692,13 @@ def test_pixoo_ohne_adresse_weder_aufruf_noch_ausfall(tmp_path):
 def test_uhr_wird_gestellt_erreicht_den_pixoo(tmp_path):
     a = PixooAttrappe()
     k = kern_mit(tmp_path, PIX, pixoo=a, uhr_gestellt=False)
-    r(k.takt(hm(7, 5)))
+    r(takt(k, hm(7, 5)))
     assert ("bild", 12288) in a.protokoll
 
 
 def test_status_zeigt_pixoo_quelle(tmp_path):
     k = kern_mit(tmp_path, PIX, pixoo=PixooAttrappe())
-    r(k.takt(hm(7, 5)))
+    r(takt(k, hm(7, 5)))
     assert any(q["name"] == "pixoo" and q["titel"] == "Pixoo-Anzeige" and q["ok"] for q in k.status(hm(7, 5))["quellen"])
 
 
@@ -1691,14 +1707,14 @@ def test_pixoo_fehler_im_zeichnen_stoppt_den_takt_nicht(tmp_path, caplog):
         async def zeige(self, *a):
             raise RuntimeError("192.168.1.50 geheim")
     k = kern_mit(tmp_path, PIX, pixoo=Kaputt())
-    r(k.takt(hm(7, 5)))
+    r(takt(k, hm(7, 5)))
     assert "RuntimeError" in caplog.text and "geheim" not in caplog.text
 
 
 def test_pixoo_token_geht_ans_geraet_aber_nicht_in_zustand_json(tmp_path):
     a = Aufbau(tmp_path, einst=PIX, geheim={"pixoo_token": "test-pixoo-token"}, pixoo=Pixoo())
     a.sitz.antworte("http://192.168.1.50:80/post", json={"error_code": 0})
-    r(a.kern.takt(hm(7, 5)))
+    r(takt(a.kern, hm(7, 5)))
     assert {x["body"].get("DeviceToken") for x in a.sitz.urls("http://192.168.1.50")} == {"test-pixoo-token"}
     text = a.pfad.read_text(encoding="utf-8")
     assert "fahrten" in text and "token" not in text
@@ -1965,11 +1981,11 @@ def test_echte_quellen_kennen_wetter():
 
 def test_pixoo_bilder_werden_nur_bei_neuen_daten_gemalt(tmp_path, monkeypatch):
     from wandanzeige import kern as kernmodul
-    gemalt, echt = [], kernmodul.rendere_folge
-    monkeypatch.setattr(kernmodul, "rendere_folge", lambda *x: gemalt.append(1) or echt(*x))
+    gemalt, echt = [], kernmodul.rendere_schritte
+    monkeypatch.setattr(kernmodul, "rendere_schritte", lambda *x: gemalt.append(1) or echt(*x))
     k = kern_mit(tmp_path, {**PIX, "wetter": False}, pixoo=PixooAttrappe())
     for t_ in (hm(11, 30), hm(11, 30), hm(11, 31)):
-        r(k.takt(t_))
+        r(takt(k, t_))
     assert len(gemalt) == 2
 
 
@@ -2004,21 +2020,21 @@ class Mitschnitt(PixooAttrappe):
         super().__init__()
         self.folgen = []
 
-    async def zeige(self, sitzung, adresse, token, bilder, jetzt):
+    async def zeige(self, sitzung, adresse, token, bilder, *rest):
         self.folgen.append(list(bilder))
-        return await super().zeige(sitzung, adresse, token, bilder, jetzt)
+        return await super().zeige(sitzung, adresse, token, bilder, *rest)
 
 
 def pixoo_kern(tmp_path, *abfahrten, **einst):
     """Offene Abfahrten mit Pixoo, Tafel im Cache (gilt bis eine Minute nach 11:30 ohne neuen Abruf)."""
     p = Mitschnitt()
     k = kern_mit(tmp_path, {**PIX, "wetter": False, "fussweg_min": 5, **einst}, pixoo=p)
-    r(k.takt(hm(11, 29)))
+    r(takt(k, hm(11, 29)))
     k.ab_cache["openboards"] = (list(abfahrten), hm(11, 30))
     k._letzter.update(openboards=hm(11, 30), abfahrten=hm(11, 30))
     k._erfolg["openboards"] = hm(11, 30)
     k.abfahrten_offen = True
-    r(k.takt(hm(11, 30)))
+    r(takt(k, hm(11, 30)))
     return k, p
 
 
@@ -2032,18 +2048,18 @@ def test_gesendetes_bild_ohne_ausgeblendetes_ziel(tmp_path):
 def test_aenderung_in_derselben_minute_malt_neu(tmp_path):
     k, p = pixoo_kern(tmp_path, abf(hm(11, 40)))
     k.ab_cache["openboards"] = ([abf(hm(11, 40), ausfall=True)], hm(11, 30))
-    r(k.takt(hm(11, 30, 5)))
+    r(takt(k, hm(11, 30, 5)))
     assert p.folgen[-1] != p.folgen[-2]
 
 
 def test_neue_kuerzel_malen_neu(tmp_path):
     p = Mitschnitt()
     a = mit_plan(tmp_path, itin("12:17"), einst={**PIX, "wetter": False}, pixoo=p)
-    r(a.kern.takt(hm(11, 29)))
+    r(takt(a.kern, hm(11, 29)))
     r(a.kern.frage_route(ZIEL, None, False, True, hm(11, 30)))
-    r(a.kern.takt(hm(11, 30)))
-    r(a.kern.speichere_einstellungen({"pixoo": {**a.kern.einstellungen["pixoo"], "kuerzel": {ZIEL.name: "XYZ"}}}))
-    r(a.kern.takt(hm(11, 30, 5)))
+    r(takt(a.kern, hm(11, 30)))
+    r(speichere(a.kern, {"pixoo": {**a.kern.einstellungen["pixoo"], "kuerzel": {ZIEL.name: "XYZ"}}}))
+    r(takt(a.kern, hm(11, 30, 5)))
     assert p.folgen[-1] != p.folgen[-2]
 
 
@@ -2087,3 +2103,366 @@ def test_favorit_speichern_ersetzt_namen_ohne_gross_und_klein(tmp_path):
     for name in ("Büro", "Sport", "büro"):
         assert a.kern.speichere_favorit(name, hm(11, 30)) is True
     assert list(a.kern.einstellungen["favoriten"]) == ["Sport", "büro"]
+
+
+# --- Senden an den Pixoo als eigene Aufgabe: eine bewegte Ansicht dauert am Gerät 12 s -----------
+class Langsam(PixooAttrappe):
+    """Jeder Aufruf wartet auf `weiter()`; `folge` nennt, was angekommen ist, mit Adresse und Bildnummer."""
+
+    def __init__(self):
+        super().__init__()
+        self.folge, self.frei = [], asyncio.Semaphore(0)
+
+    async def befehl(self, sitzung, adresse, token, daten):
+        await self.frei.acquire()
+        art = daten["Command"].split("/")[1]
+        self.folge.append((adresse.split(".")[-1][:2], art, daten.get("PicOffset", daten.get("OnOff"))))
+        return await super().befehl(sitzung, adresse, token, daten)
+
+    async def weiter(self, n):
+        for _ in range(n):
+            self.frei.release()
+        for _ in range(3 * n + 60):  # Zeichnen und Annehmen
+            await asyncio.sleep(0)
+
+    def bilder(self):
+        return [n for _, art, n in self.folge if art == "SendHttpGif"]
+
+
+async def im_schub(tmp_path, bis=4, jetzt=hm(11, 30), **einst):
+    """Kern mit offenen Abfahrten; vom Schub aus acht Einzelbildern sind `bis` angekommen, das nächste hängt."""
+    p = Langsam()
+    a = Aufbau(tmp_path, einst={**PIX, "wetter": False, **einst}, pixoo=p)
+    k = a.kern
+    await asyncio.wait_for(k.takt(jetzt - timedelta(minutes=2)), 5)
+    k._wetter, k._wetter_ort = Wetter("regen", 8, jetzt), (HEIM["lat"], HEIM["lon"])
+    k.einstellungen["wetter"], k._wetter_ab = True, _utc(jetzt) + timedelta(hours=9)
+    await p.weiter(4)  # an, Zähler, Bild, Helligkeit
+    p.folge.clear()
+    k.ab_cache["openboards"] = ([abf(jetzt + timedelta(minutes=n)) for n in (10, 20, 30)], jetzt)
+    k._letzter.update(openboards=jetzt, abfahrten=jetzt)
+    k._erfolg["openboards"] = jetzt
+    k.abfahrten_offen = True
+    await asyncio.wait_for(k.takt(jetzt), 5)  # der Takt ist fertig, obwohl kein Bild ankommt
+    assert p.folge == []
+    await p.weiter(bis)
+    assert p.bilder() == list(range(bis))
+    return a, p
+
+
+def _utc(t):
+    return t.astimezone(UTC)
+
+
+def test_takt_wartet_nie_auf_den_pixoo_und_nur_das_neueste_bild_zaehlt(tmp_path):
+    async def ablauf():
+        a, p = await im_schub(tmp_path)
+        gezeigt, echt = [], a.kern.pixoo.zeige
+
+        async def zeige(sitzung, adresse, token, bilder, jetzt, *rest):
+            gezeigt.append(jetzt)
+            return await echt(sitzung, adresse, token, bilder, jetzt, *rest)
+        p.zeige = zeige
+        for m in (31, 32):  # bloßer Minutenwechsel: der laufende Schub wird fertig
+            a.kern._letzter.update(openboards=hm(11, m), abfahrten=hm(11, m))
+            await asyncio.wait_for(a.kern.takt(hm(11, m)), 5)
+        await p.weiter(100)
+        await gesendet(a.kern)
+        assert p.bilder() == list(range(8)) * 2 and gezeigt == [hm(11, 32)]
+        assert ("50", "ResetHttpGifId", None) not in p.folge
+    r(ablauf())
+
+
+def test_wechsel_der_ansicht_bricht_den_schub_ab(tmp_path):
+    async def ablauf():
+        a, p = await im_schub(tmp_path)
+        a.kern.ausblenden(hm(11, 30))
+        await a.kern.takt(hm(11, 30, 5))
+        await p.weiter(100)
+        await gesendet(a.kern)
+        assert [x[1:] for x in p.folge[5:]] == [("ResetHttpGifId", None), ("SendHttpGif", 0)]  # nach dem laufenden Einzelbild
+        assert p.bilder() == [0, 1, 2, 3, 4, 0] and _pixoo_ok(a.kern, hm(11, 30, 5))
+    r(ablauf())
+
+
+def test_neuer_filter_bricht_den_schub_ab(tmp_path):
+    async def ablauf():
+        a, p = await im_schub(tmp_path)
+        a.kern.filter = "bus"
+        await a.kern.takt(hm(11, 30, 5))
+        await p.weiter(100)
+        await gesendet(a.kern)
+        assert p.bilder()[:6] == [0, 1, 2, 3, 4, 0]
+    r(ablauf())
+
+
+def test_nach_aus_kommt_kein_altes_bild_mehr(tmp_path):
+    async def ablauf():
+        a, p = await im_schub(tmp_path, jetzt=hm(0, 59))
+        await a.kern.takt(hm(1, 0))  # Schlaf
+        await p.weiter(100)
+        await gesendet(a.kern)
+        assert p.bilder() == [0, 1, 2, 3, 4] and p.folge[-1] == ("50", "OnOffScreen", 0)
+        await a.kern.takt(hm(1, 0, 5))
+        await gesendet(a.kern)
+        assert p.folge[-1] == ("50", "OnOffScreen", 0) and a.kern._bildschirm is False
+    r(ablauf())
+
+
+def test_ausschalten_haengt_nicht_an_den_anzeigedaten(tmp_path, monkeypatch):
+    p = PixooAttrappe()
+    a = Aufbau(tmp_path, einst=PIX, pixoo=p)
+    r(takt(a.kern, hm(0, 59)))
+    p.protokoll.clear()
+
+    def wirft(jetzt):
+        raise ValueError
+    monkeypatch.setattr(a.kern, "anzeige_daten", wirft)
+    r(takt(a.kern, hm(1, 0)))
+    assert p.protokoll == [("an", False)]
+
+
+def test_scheitert_das_ausschalten_wird_es_wiederholt_und_nichts_gezeichnet(tmp_path):
+    p = PixooAttrappe()
+    a = Aufbau(tmp_path, einst=PIX, pixoo=p)
+    r(takt(a.kern, hm(0, 59)))
+    p.antwortet = False
+    r(takt(a.kern, hm(1, 0)))
+    p.antwortet = True
+    p.protokoll.clear()
+    taktet(a, hm(1, 0, 5), hm(1, 1, 5), 5)
+    assert p.protokoll == [("an", False)]
+
+
+def test_summer_kommt_sofort_nach_dem_laufenden_einzelbild(tmp_path):
+    async def ablauf():
+        a, p = await im_schub(tmp_path)
+        a.sitz.antworte(PLAN, json=plan_antwort(itin("12:17"), itin("12:37", trip="t2")))
+        a.kern._letzter.update(openboards=hm(11, 57), abfahrten=hm(11, 57))
+        await a.kern.frage_route(ZIEL, None, False, True, hm(11, 30))
+        assert a.kern.starte_route(hm(11, 30))
+        await asyncio.wait_for(a.kern.takt(hm(11, 57)), 5)
+        assert len(a.handys()) == 1  # die Warnung ist raus, obwohl der Pixoo noch hängt
+        await p.weiter(100)
+        await gesendet(a.kern)
+        assert [x[1] for x in p.folge[5:]] == ["PlayBuzzer", "ResetHttpGifId", "SendHttpGif", "SetBrightness"]
+        assert p.bilder() == [0, 1, 2, 3, 4, 0]
+    r(ablauf())
+
+
+def test_neue_adresse_mitten_im_schub(tmp_path):
+    """Die alte Tafel geht als Letztes aus, auf der neuen beginnt alles von vorn."""
+    async def ablauf():
+        a, p = await im_schub(tmp_path)
+        await asyncio.wait_for(a.kern.speichere_einstellungen({"pixoo": {**PIX["pixoo"], "ip": "192.168.1.51"}}), 5)
+        await p.weiter(100)
+        await gesendet(a.kern)
+        assert p.folge[-1] == ("50", "OnOffScreen", 0) and p.bilder() == [0, 1, 2, 3, 4]
+        await a.kern.takt(hm(11, 30, 5))
+        await gesendet(a.kern)
+        neu = p.folge[6:]
+        assert {x[0] for x in neu} == {"51"} and neu[0][1:] == ("OnOffScreen", 1) and p.bilder()[5:] == list(range(8))
+    r(ablauf())
+
+
+def test_adresswechsel_waehrend_des_einschaltens(tmp_path):
+    async def ablauf():
+        p = Langsam()
+        a = Aufbau(tmp_path, einst=PIX, pixoo=p)
+        await asyncio.wait_for(a.kern.takt(hm(7, 5)), 5)
+        await p.weiter(0)  # das Einschalten der alten Tafel hängt
+        await a.kern.speichere_einstellungen({"pixoo": {**PIX["pixoo"], "ip": "192.168.1.51"}})
+        await p.weiter(100)
+        await a.kern.takt(hm(7, 5, 5))
+        await gesendet(a.kern)
+        assert [(x[0], x[2]) for x in p.folge if x[1] == "OnOffScreen"] == [("50", 1), ("50", 0), ("51", 1)]
+        assert all(x[0] == "51" for x in p.folge[2:])
+    r(ablauf())
+
+
+def test_adresse_hin_und_zurueck_waehrend_des_einschaltens(tmp_path):
+    async def ablauf():
+        p = Langsam()
+        a = Aufbau(tmp_path, einst=PIX, pixoo=p)
+        await asyncio.wait_for(a.kern.takt(hm(7, 5)), 5)
+        await p.weiter(0)
+        for ip in ("192.168.1.51", "192.168.1.50"):
+            await a.kern.speichere_einstellungen({"pixoo": {**PIX["pixoo"], "ip": ip}})
+        await p.weiter(100)
+        await a.kern.takt(hm(7, 5, 5))
+        await gesendet(a.kern)
+        assert [x for x in p.folge if x[1] == "OnOffScreen"][-1] == ("50", "OnOffScreen", 1)  # am Ende leuchtet sie
+    r(ablauf())
+
+
+def test_schliesse_beendet_das_senden_vor_der_sitzung(tmp_path):
+    async def ablauf():
+        a, p = await im_schub(tmp_path)
+        zu = []
+
+        async def close():
+            zu.append(a.kern._pixoo_aufgabe.done())
+        a.sitz.close = close
+        await asyncio.wait_for(a.kern.schliesse(), 5)
+        assert zu == [True] and a.kern._pixoo_aufgabe.cancelled()
+        await p.weiter(20)
+        assert p.bilder() == [0, 1, 2, 3]
+    r(ablauf())
+
+
+def test_zeichnen_und_takt_geben_zwischendurch_ab(tmp_path):
+    """Ein Alexa-Befehl passt zwischen zwei Einzelbilder und zwischen die Schritte des Takts."""
+    async def ablauf():
+        a, p = await im_schub(tmp_path, bis=0)
+        k, dran = a.kern, [0]
+
+        async def nebenher():
+            while True:
+                dran[0] += 1
+                await asyncio.sleep(0)
+        n = asyncio.create_task(nebenher())
+        k.pixoo, k._pixoo_bilder = PixooAttrappe(), (None, None)
+        await k.schliesse()
+        dran[0] = 0
+        await k.takt(hm(11, 30, 5))
+        assert dran[0] >= 10
+        dran[0] = 0
+        await gesendet(k)
+        assert dran[0] >= 8 and k.pixoo.protokoll.count(("bild", 12288)) == 8
+        n.cancel()
+    r(ablauf())
+
+
+# --- Hängende Dienste: Dringendes wartet nicht -------------------------------------------------
+class HaengendeSitzung:
+    """Jeder Abruf läuft in seine Zeitgrenze; die Zeit vergeht nur in `uhr`."""
+
+    def __init__(self, uhr):
+        self.uhr, self.urls = uhr, []
+
+    def get(self, url, timeout=None, **_):
+        return _Haengt(self, url, timeout)
+    post = get
+
+
+class _Haengt:
+    def __init__(self, s, url, timeout):
+        self.s, self.url, self.t = s, url, getattr(timeout, "total", None) or 10
+
+    async def __aenter__(self):
+        self.s.urls.append((self.url, self.s.uhr[0]))
+        self.s.uhr[0] += self.t
+        raise TimeoutError
+
+    async def __aexit__(self, *_):
+        pass
+
+
+def test_haengende_dienste_halten_den_takt_nie_lange_auf(tmp_path, monkeypatch):
+    """Der ESP32 startet neu, wenn ein Takt 120 s dauert. Alle Dienste hängen, drei Fahrten: trotzdem kurze Takte, jede
+    Warnung wird rechtzeitig versucht, und auch Kalender und Aufgaben kommen dran."""
+    from wandanzeige import kern as modul
+    a = route_gestartet(tmp_path, geheim={"ics_1": K1, "ics_2": K2, "todoist_token": "test-token"},
+                        einst={"todoist_projekt": "Wand"})
+    k, uhr = a.kern, [0.0]
+    erste = k.fahrten[0]
+    for n in range(2):
+        f = copy.deepcopy(erste)
+        f.id = f"fahrt{n}"
+        k.fahrten.append(f)
+        k.starts[f.id] = dict(k.starts[erste.id])
+    k._sitzung, versucht = HaengendeSitzung(uhr), []
+
+    class Ausgaenge(ausgaenge.Attrappe):
+        async def sende_handy(self, sitzung, thema, titel, *rest):
+            uhr[0] += 10
+            versucht.append((titel, uhr[0]))
+            return False
+
+        async def voice_monkey(self, *a, **kw):
+            uhr[0] += 10
+            return False
+    k.aus = Ausgaenge()
+    monkeypatch.setattr(modul, "time_", SimpleNamespace(monotonic=lambda: uhr[0]), raising=False)
+    beginn, dauern = hm(11, 45), []
+
+    async def lauf():
+        while uhr[0] < 30 * 60:
+            t = uhr[0]
+            await k.takt(beginn + timedelta(seconds=t))
+            dauern.append(uhr[0] - t)
+            uhr[0] += 5
+    r(lauf())
+    assert max(dauern) <= 90, max(dauern)
+    warnungen = [t for titel, t in versucht if titel == "Zeit zum Losgehen"]
+    assert len(warnungen) == 3 and max(warnungen) <= 12 * 60 + 240, warnungen  # fällig um 11:57
+    urls = {u for u, _ in k._sitzung.urls}
+    assert {K1, K2} <= urls and any(u.startswith(PROJEKTE) for u in urls)
+
+
+def test_zwischen_zwei_tafel_anfragen_liegt_wirklich_eine_minute(tmp_path, monkeypatch):
+    """Die Minute zählt ab Beginn des Takts. Läuft vorher ein langsamer Abruf, käme die nächste Anfrage zu früh."""
+    from wandanzeige import kern as modul
+    a = route_gestartet(tmp_path)
+    k, uhr = a.kern, [0.0]
+    k._sitzung = HaengendeSitzung(uhr)
+    monkeypatch.setattr(modul, "time_", SimpleNamespace(monotonic=lambda: uhr[0]))
+    k.route, k.abfahrten_offen, k.abfahrten_seit = None, True, hm(11, 30)
+    k._fahrt_letzte.clear()
+    r(k.takt(hm(11, 30)))  # Fahrt und Tafel sind beide fällig
+    uhr[0] = 60
+    k._fahrt_letzte[k.fahrten[0].id] = hm(11, 31)  # jetzt nur die Tafel
+    r(k.takt(hm(11, 31)))
+    urls = k._sitzung.urls
+    tafel = [t for u, t in urls if u == OB]
+    assert any(u == PLAN for u, _ in urls) and len(tafel) == 2 and tafel[1] - tafel[0] >= 60, urls
+
+
+def test_neues_bild_nach_befehl_wartet_nicht_auf_den_takt(tmp_path):
+    from wandanzeige.bruecke import Halter
+
+    async def ablauf():
+        k, p = kern_mit(tmp_path, {**PIX, "wetter": False}, pixoo=Mitschnitt()), None
+        p, tor, drin = k.pixoo, asyncio.Event(), asyncio.Event()
+        k.abfahrten_offen = True
+
+        async def haengt(jetzt):
+            drin.set()
+            await tor.wait()
+        await takt(k, hm(11, 30))
+        vorher, k._hole_todos = len(p.folgen), haengt
+        k.geheimnisse["todoist_token"], k.einstellungen["todoist_projekt"] = "test-token", "Wand"
+        laufend = asyncio.create_task(k.takt(hm(11, 30, 5)))
+        await asyncio.wait_for(drin.wait(), 5)
+        antwort = await Halter(k, lambda: hm(11, 30, 6), None)._befehl(
+            {"id": "syn", "intent": "Ausblenden", "anfrage_typ": "IntentRequest"})
+        await gesendet(k)
+        assert antwort["sprache"] and not laufend.done() and len(p.folgen) == vorher + 1
+        k.pixoo_daten = None  # ein Fehler beim Bild verdirbt die Antwort nicht
+        assert (await Halter(k, lambda: hm(11, 30, 7), None)._befehl(
+            {"id": "syn", "intent": "Ausblenden", "anfrage_typ": "IntentRequest"}))["sprache"]
+        tor.set()
+        await laufend
+    r(ablauf())
+
+
+def test_warnbild_und_summer_kommen_vor_den_meldungen(tmp_path):
+    async def ablauf():
+        einst = {**PIX, "wetter": False, "pixoo": {**PIX["pixoo"], "summer": True}}
+        a = mit_plan(tmp_path, itin("12:17"), einst=einst, pixoo=Mitschnitt())
+        k = a.kern
+        await k.frage_route(ZIEL, None, False, True, hm(11, 30))
+        k.starte_route(hm(11, 30))
+        k.ausblenden(hm(11, 30))
+        await takt(k, hm(11, 56, 30))
+        stand = {}
+
+        async def sende_handy(*_):
+            await gesendet(k)
+            stand.setdefault("ansicht", k._pixoo_bilder[0][0]["ansicht"])
+            stand.setdefault("summer", ("summer",) in k.pixoo.protokoll)
+            return True
+        k.aus.sende_handy = sende_handy
+        await takt(k, hm(11, 57))
+        assert stand == {"ansicht": "WARNUNG", "summer": True}
+    r(ablauf())

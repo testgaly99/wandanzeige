@@ -85,6 +85,11 @@ def test_ausnahmen_gelten_nur_fuer_ihre_datei():
         uebersetze.uebersetze_text(quelle, "bruecke.py")
 
 
+def test_monotonic_auch_unter_anderem_namen():
+    aus = uebersetze.uebersetze_text("import time as t\nx = t.monotonic()\n", "beispiel.py")
+    assert "_h.monotonic()" in aus and "t.monotonic" not in aus
+
+
 def test_nennt_die_zeile():
     with pytest.raises(uebersetze.Fehler, match="^beispiel.py:3: "):
         uebersetze.uebersetze_text("a = 1\nb = [a]\nb.sort()\n", "beispiel.py")

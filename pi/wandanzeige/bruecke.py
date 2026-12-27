@@ -10,10 +10,13 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
+from . import befehle
+
 log = logging.getLogger(__name__)
 
 FEHLER_TEXT = "Das hat gerade nicht geklappt. Versuch es bitte noch einmal."
 _LOKAL = {"127.0.0.1", "::1", "localhost"}
+_NEU = object()  # „noch nie geprüft“
 
 
 def wartezeit(versuch: int, hoechstens: float = 60.0) -> float:
@@ -131,3 +134,39 @@ async def _beantworte(ws, text, verarbeite):
         await ws.send_json(antwort)
     except Exception as e:  # Verbindung weg: der Worker meldet nach seiner Wartezeit "zeit"
         log.warning("Brücke: Antwort nicht gesendet (%s)", type(e).__name__)
+
+
+class Halter:
+    """Hält die Brücke passend zu den Einstellungen des Kerns am Laufen; `aufgabe` ist die laufende oder None."""
+
+    def __init__(self, kern, uhr, verbinde):
+        self.kern, self.uhr, self._verbinde = kern, uhr, verbinde
+        self._ziel, self.aufgabe = _NEU, None
+
+    def pruefe(self):
+        """Startet die Brücke, sobald Adresse und Schlüssel da sind, und startet sie neu, wenn sich beides ändert
+        (Ersteinrichtung über die Einstellungsseite, ohne dass das Gerät neu starten muss)."""
+        url = self.kern.einstellungen["worker_url"].strip()
+        schluessel = self.kern.geheimnisse.get("pi_schluessel", "")
+        ziel = (url, schluessel) if url and schluessel else None
+        if ziel == self._ziel:
+            return
+        if url and not schluessel:
+            log.warning("Brücke: Adresse eingetragen, aber kein Schlüssel")
+        if self.aufgabe is not None:
+            self.aufgabe.cancel()
+            if ziel is None:  # beim Abbruch meldet die Brücke nichts: sonst bliebe „verbunden“ stehen
+                self.kern.bruecke_gewechselt(False)
+        self._ziel = ziel
+        self.aufgabe = asyncio.create_task(self._lauf(*ziel)) if ziel else None
+
+    async def _lauf(self, url, schluessel):
+        try:
+            await self._verbinde(url, schluessel, self._befehl, bei_wechsel=self.kern.bruecke_gewechselt)
+        except Exception as x:  # z. B. unzulässige Adresse: das Programm läuft ohne Brücke weiter
+            log.warning("Brücke beendet (%s)", type(x).__name__)
+
+    async def _befehl(self, befehl):
+        antwort = await befehle.verarbeite(befehl, self.kern, self.uhr())
+        await self.kern.bild_jetzt(self.uhr())
+        return antwort

@@ -75,8 +75,10 @@ class Pixoo:
         self._helligkeit = None  # vielleicht war das Gerät stromlos: Helligkeit neu senden
         return False
 
-    async def zeige(self, sitzung, adresse: str, token: str | None, bilder: list[bytes], jetzt: datetime) -> bool:
-        """Ein Bild aus Einzelbildern (eines steht still, mehrere bewegen sich). Fehlt eines, gilt nichts als gezeigt."""
+    async def zeige(self, sitzung, adresse: str, token: str | None, bilder: list[bytes], jetzt: datetime,
+                    ueberholt=lambda: False) -> bool | None:
+        """Ein Bild aus Einzelbildern (eines steht still, mehrere bewegen sich). Fehlt eines, gilt nichts als gezeigt.
+        `ueberholt()` wird vor jedem Einzelbild gefragt: True bricht ab, Rückgabe None (weder gezeigt noch gestört)."""
         if not _frisch(self._helligkeit_am, jetzt):  # auch wenn sich das Bild jede Minute ändert (R-PX-17)
             self._helligkeit, self._helligkeit_am = None, jetzt
         if bilder == self._letztes and _frisch(self._gesendet_am, jetzt):
@@ -88,6 +90,9 @@ class Pixoo:
             self._pic_id = self._seit_reset = 0
         self._pic_id += 1
         for n, bild in enumerate(bilder):
+            if ueberholt():
+                self._pic_id = 0
+                return None
             if not await self._ok(sitzung, adresse, token, {
                     "Command": "Draw/SendHttpGif", "PicNum": len(bilder), "PicWidth": 64, "PicOffset": n,
                     "PicID": self._pic_id, "PicSpeed": PIC_SPEED_MS,

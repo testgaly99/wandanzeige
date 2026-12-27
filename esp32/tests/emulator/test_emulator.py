@@ -27,12 +27,12 @@ SCHLUESSEL = "test-token-123"
 class Gegenstelle:
     """Läuft in einem eigenen Faden: Testserver mit TLS, Pixoo-Antwort, Worker-Postfach und die PPP-Brücke."""
 
-    def __init__(self, zerts):
+    def __init__(self, zerts, ziele=None):
         self.schleife = asyncio.new_event_loop()
         threading.Thread(target=self.schleife.run_forever, daemon=True).start()
         self.anfragen, self.antworten, self.pings, self.ws, self.ws_zahl = [], [], 0, None, 0
         self.schluss = False
-        self.bruecke = netzbruecke.Bruecke(PORT + 1, {n: PORT + 10 + i for i, n in enumerate(FAELLE)})
+        self.bruecke = netzbruecke.Bruecke(PORT + 1, ziele or {n: PORT + 10 + i for i, n in enumerate(FAELLE)})
         self.warte(self._server(zerts))
 
     def warte(self, koroutine, t=60):
@@ -122,14 +122,19 @@ class Chip:
 
 
 @pytest.fixture(scope="module")
-def pc(tmp_path_factory):
+def emu_zerts(tmp_path_factory):
+    """Der Ordner mit den Test-Zertifikaten; überspringt, wenn für den Emulator etwas fehlt."""
     if emu.fehlt():
         pytest.skip("Emulator fehlt (ESP32_EMU): " + ", ".join(emu.fehlt()))
     if not zertifikate.openssl():
         pytest.skip("openssl fehlt: keine Test-Zertifikate möglich")
-    zerts = zertifikate.erzeuge(tmp_path_factory.mktemp("zerts"))
-    g = Gegenstelle(zerts)
-    g.zerts = zerts
+    return zertifikate.erzeuge(tmp_path_factory.mktemp("zerts"))
+
+
+@pytest.fixture(scope="module")
+def pc(emu_zerts):
+    g = Gegenstelle(emu_zerts)
+    g.zerts = emu_zerts
     yield g
     g.schleife.call_soon_threadsafe(g.schleife.stop)
 

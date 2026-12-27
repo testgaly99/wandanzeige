@@ -1,2 +1,4 @@
 build/
 tests/node_modules/
+wlan*.json
+*.bin

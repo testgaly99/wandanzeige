@@ -366,3 +366,13 @@ def test_attrappe_je_einzelbild_ein_eintrag_vorschau_aus_dem_ersten(tmp_path):
     assert r(a.zeige(None, ADR, None, ACHT, JETZT)) is True
     assert a.protokoll == [("bild", 12288)] * 8
     assert (tmp_path / "p.png").read_bytes() == als_png(ACHT[0])
+
+
+def test_ueberholt_bricht_nach_dem_laufenden_einzelbild_ab(fake_sitzung):
+    _ok(fake_sitzung)
+    p, bilder = pixoo.Pixoo(), [bytes([n]) * 12288 for n in range(4)]
+    assert r(p.zeige(fake_sitzung, ADR, TOKEN, bilder, JETZT, lambda: len(_bilder(fake_sitzung)) == 2)) is None
+    assert [b["PicOffset"] for b in _bilder(fake_sitzung)] == [0, 1]
+    fake_sitzung.aufrufe.clear()
+    assert r(p.zeige(fake_sitzung, ADR, TOKEN, bilder, JETZT)) is True  # nicht als gezeigt gemerkt, Zähler zurück
+    assert _befehle(fake_sitzung) == ["Draw/ResetHttpGifId"] + ["Draw/SendHttpGif"] * 4

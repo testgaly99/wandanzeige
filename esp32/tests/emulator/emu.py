@@ -19,18 +19,10 @@ def fehlt():
 
 
 def baue_flash(ziel, dateien):
-    """Firmware plus Dateisystem mit `dateien` (Pfad im Chip -> bytes)."""
+    """Dasselbe Abbild wie für das Board, nur mit der angepassten Firmware des Emulators."""
     sys.path.append(str(ORDNER / "pylib"))
-    from littlefs import LittleFS
-    fs = LittleFS(block_size=4096, block_count=3584, read_size=32, prog_size=32, lookahead_size=32, disk_version=0x00020000)
-    for pfad, daten in dateien.items():
-        if "/" in pfad:
-            fs.makedirs(pfad.rsplit("/", 1)[0], exist_ok=True)
-        with fs.open(pfad, "wb") as f:
-            f.write(daten)
-    flash = bytearray((ORDNER / "flash.bin").read_bytes())
-    flash[0x200000:0x200000 + len(fs.context.buffer)] = fs.context.buffer
-    ziel.write_bytes(flash)
+    import aufspielen
+    ziel.write_bytes(aufspielen.baue_abbild((ORDNER / "flash.bin").read_bytes()[:aufspielen.ANFANG], dateien, aufspielen.BOARDS["s3"]))
 
 
 class Emu:
@@ -57,7 +49,7 @@ class Emu:
     def _mehr(self):
         try:
             self.puffer += self.s.recv(65536)
-        except socket.timeout:
+        except OSError:  # nichts da, oder der Emulator ist beendet
             pass
 
     def bis(self, was, t=30):

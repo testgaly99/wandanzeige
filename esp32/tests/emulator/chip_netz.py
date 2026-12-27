@@ -14,7 +14,7 @@ def an():
     def pumpe():
         while True:
             ppp.poll()
-            time.sleep_ms(3)
+            time.sleep_ms(20)  # kürzer bremst der Faden das ganze Programm auf ein Achtel und weniger
     _thread.start_new_thread(pumpe, ())
     t = time.ticks_ms()
     while ppp.ifconfig()[0] == "0.0.0.0" and time.ticks_diff(time.ticks_ms(), t) < 15000:

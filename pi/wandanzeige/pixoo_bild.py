@@ -81,13 +81,17 @@ class Bild:
 
     def rahmen(self, farbe, dicke=1):
         for y in range(HOEHE):
-            for x in range(BREITE):
-                if min(x, y, BREITE - 1 - x, HOEHE - 1 - y) < dicke:
-                    self.punkt(x, y, farbe)
+            if min(y, HOEHE - 1 - y) < dicke:
+                self.linie_h(y, farbe, 0)
+            else:
+                self.linie_h(y, farbe, 0, dicke - 1)
+                self.linie_h(y, farbe, BREITE - dicke)
 
     def linie_h(self, y, farbe, x0=1, x1=63):
-        for x in range(x0, x1 + 1):
-            self.punkt(x, y, farbe)
+        x0, x1 = max(x0, 0), min(x1, BREITE - 1)
+        if 0 <= y < HOEHE and x0 <= x1:  # am Stück: Punkt für Punkt dauert es auf dem ESP32 spürbar
+            i = (y * BREITE + x0) * 3
+            self.px[i:i + 3 * (x1 - x0 + 1)] = bytes(farbe) * (x1 - x0 + 1)
 
     def fuelle(self, farbe):
         self.px[:] = bytes(farbe) * (BREITE * HOEHE)
@@ -371,13 +375,21 @@ def rendere(daten: dict, kuerzel_tabelle: dict[str, str]) -> bytes | None:
     return b.bytes()
 
 
-def rendere_folge(daten: dict, kuerzel_tabelle: dict[str, str]) -> list[bytes] | None:
-    """Alle Einzelbilder zur Ansicht: ABFAHRTEN bewegt (EB4), sonst eines; None bei SCHLAF."""
+def rendere_schritte(daten: dict, kuerzel_tabelle: dict[str, str]):
+    """Alle Einzelbilder zur Ansicht: ABFAHRTEN bewegt (EB4), sonst eines; None bei SCHLAF. In Schritten, damit der
+    langsame ESP32 dazwischen anderes tun kann: gültig ist der letzte gelieferte Wert."""
     if daten.get("ansicht") == "ABFAHRTEN":
-        from .pixoo_abfahrten import zeichne  # erst hier: pixoo_abfahrten baut auf diesem Modul auf
-        return zeichne(daten)
-    bild = rendere(daten, kuerzel_tabelle)
-    return None if bild is None else [bild]
+        from .pixoo_abfahrten import zeichne_schritte  # erst hier: pixoo_abfahrten baut auf diesem Modul auf
+        yield from zeichne_schritte(daten)
+    else:
+        bild = rendere(daten, kuerzel_tabelle)
+        yield None if bild is None else [bild]
+
+
+def rendere_folge(daten: dict, kuerzel_tabelle: dict[str, str]) -> list[bytes] | None:
+    for bilder in rendere_schritte(daten, kuerzel_tabelle):
+        pass
+    return bilder
 
 
 def als_png(bild: bytes) -> bytes:

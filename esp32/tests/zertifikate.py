@@ -6,6 +6,9 @@ from pathlib import Path
 
 OHNE_FENSTER = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 NAMEN = ("gut.test", "zwei.test", "drei.test", "vier.test", "fuenf.test", "sechs.test")
+# für den Dauerlauf: der Test-Server spielt diese Dienste, die PPP-Brücke lenkt ihre Namen auf diesen Rechner
+DIENSTE = ("apis.deutschebahn.com", "api.transitous.org", "api.todoist.com", "api.brightsky.dev", "ntfy.sh",
+           "api-v3.voicemonkey.io", "worker.test")
 
 
 def openssl():
@@ -25,7 +28,7 @@ def erzeuge(ordner):
         schluessel(ca)
         lauf("req", "-x509", "-new", "-key", ca + ".key", "-subj", "/CN=Test " + ca, "-days", "3650", "-out", ca + ".pem")
     for fall, ca, namen, von, bis in (
-            ("gut", "ca", NAMEN, "20260101", "20400101"), ("falscher_name", "ca", ("anders.test",), "20260101", "20400101"),
+            ("gut", "ca", NAMEN + DIENSTE, "20260101", "20400101"), ("falscher_name", "ca", ("anders.test",), "20260101", "20400101"),
             ("abgelaufen", "ca", NAMEN, "20200101", "20210101"), ("falsche_ca", "fremde_ca", NAMEN, "20260101", "20400101")):
         schluessel(fall)
         (ordner / "san.txt").write_text("subjectAltName=" + ",".join("DNS:" + n for n in namen), "ascii")

@@ -1,1 +1,1 @@
-"""Attrappe: Schreiben auf den Speicher folgt später."""
+"""Leer: auf dem ESP32 schreibt geraet/speicher.py."""

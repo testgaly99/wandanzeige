@@ -22,7 +22,7 @@ from pathlib import Path
 from aiohttp import web
 
 from . import ausgaenge as echte_ausgaenge
-from . import befehle, bruecke, demo, einstellungen_api, server
+from . import bruecke, demo, einstellungen_api, server
 from . import pixoo as pixoo_modul
 from .kern import Kern, echte_quellen
 from .modelle import BERLIN
@@ -34,7 +34,6 @@ TAKT_S = 5.0
 DEMO_TEMPO = 60.0  # Startwert: eine Sekunde echt = eine Minute simuliert
 WEB_ORDNER = Path(__file__).resolve().parent.parent / "web"
 STANDARD_DATENORDNER = Path.home() / ".local" / "share" / "wandanzeige"
-_NEU = object()  # „Brücke noch nie geprüft“
 
 
 class PortBelegt(Exception):
@@ -72,8 +71,8 @@ class Lauf:
 
     def __init__(self, kern, runner, port, uhr, uhr_gestellt_fn, takt_s, verbinde):
         self.kern, self.runner, self.port, self.uhr = kern, runner, port, uhr
-        self.takte, self._uhr_fn, self._takt_s, self._verbinde = 0, uhr_gestellt_fn, takt_s, verbinde
-        self._bruecke_ziel, self._bruecke = _NEU, None
+        self.takte, self._uhr_fn, self._takt_s = 0, uhr_gestellt_fn, takt_s
+        self._bruecke = bruecke.Halter(kern, uhr, verbinde)
         self._takt = asyncio.create_task(self._schleife())
 
     async def _schleife(self):
@@ -81,41 +80,15 @@ class Lauf:
             try:
                 if not self.kern.uhr_gestellt and self._uhr_fn is not None and await asyncio.to_thread(self._uhr_fn):
                     self.kern.uhr_gestellt = True
-                self._pruefe_bruecke()  # vor dem Takt: wirft der Takt immer, soll Alexa trotzdem antworten
+                self._bruecke.pruefe()  # vor dem Takt: wirft der Takt immer, soll Alexa trotzdem antworten
                 await self.kern.takt(self.uhr())
             except Exception as x:  # der Takt darf nie sterben; nur der Typ, Texte können Geheimnisse enthalten
                 log.warning("Takt: %s", type(x).__name__)
             self.takte += 1
             await asyncio.sleep(self._takt_s)
 
-    def _pruefe_bruecke(self):
-        """Startet die Brücke, sobald Adresse und Schlüssel da sind, und startet sie neu, wenn sich beides ändert
-        (Ersteinrichtung über die Einstellungsseite, ohne dass der Pi neu starten muss)."""
-        url = self.kern.einstellungen["worker_url"].strip()
-        schluessel = self.kern.geheimnisse.get("pi_schluessel", "")
-        ziel = (url, schluessel) if url and schluessel else None
-        if ziel == self._bruecke_ziel:
-            return
-        if url and not schluessel:
-            log.warning("Brücke: Adresse eingetragen, aber kein Schlüssel")
-        if self._bruecke is not None:
-            self._bruecke.cancel()
-            if ziel is None:  # beim Abbruch meldet die Brücke nichts: sonst bliebe „verbunden“ stehen
-                self.kern.bruecke_gewechselt(False)
-        self._bruecke_ziel = ziel
-        self._bruecke = asyncio.create_task(self._bruecke_lauf(*ziel)) if ziel else None
-
-    async def _bruecke_lauf(self, url, schluessel):
-        try:
-            await self._verbinde(url, schluessel, self._befehl, bei_wechsel=self.kern.bruecke_gewechselt)
-        except Exception as x:  # z. B. unzulässige Adresse: das Programm läuft ohne Brücke weiter
-            log.warning("Brücke beendet (%s)", type(x).__name__)
-
-    async def _befehl(self, befehl: dict) -> dict:
-        return await befehle.verarbeite(befehl, self.kern, self.uhr())
-
     async def beende(self):
-        aufgaben = [t for t in (self._takt, self._bruecke) if t is not None]
+        aufgaben = [t for t in (self._takt, self._bruecke.aufgabe) if t is not None]
         for t in aufgaben:
             t.cancel()
         await asyncio.gather(*aufgaben, return_exceptions=True)

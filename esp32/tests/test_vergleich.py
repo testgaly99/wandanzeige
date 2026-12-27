@@ -209,9 +209,16 @@ def test_pfad_als_schluessel(mpy):
 
 
 def test_emoji_ist_ein_zeichen(mpy):
-    """JSON schreibt Emoji als zwei Ersatzzeichen, die MicroPython nicht zusammensetzt."""
-    titel = ["a \U0001F600 b", "\U0001F5D1\ufe0f Müll"]
-    assert mpy("kleines", "emoji", titel) == kleines.emoji(titel)
+    """JSON schreibt Emoji als zwei Ersatzzeichen, die MicroPython nicht zusammensetzt; `netz` tut es."""
+    titel = ["a \U0001F600 b", "\U0001F5D1\ufe0f Müll", "\ud83d", "\ude00\ud83dx", "kein \\ud83d\\ude00", "\U0010FFFF\U00010000"]
+    texte = [json.dumps({"titel": t, "liste": [t]}) for t in titel]
+    erwartet = kleines.emoji(texte)
+    assert erwartet[0][0] == [97, 32, 0x1F600, 32, 98]
+    assert mpy("kleines", "emoji", texte) == erwartet
+
+
+def test_normalisieren_laesst_jedes_andere_zeichen_stehen(mpy):
+    assert mpy("kleines", "passwort") == [97, 0xDE00, 98]  # sonst änderte es auch Passwörter
 
 
 def test_protokoll_nennt_den_fehlertyp(mpy):

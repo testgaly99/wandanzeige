@@ -379,13 +379,22 @@ def _finsternis(lauf) -> dict:
 
 def zeichne(daten: dict) -> list[bytes]:
     """Acht Bilder zu 12.288 Byte; bewegt sich nichts, nur eines."""
+    for bilder in zeichne_schritte(daten):
+        pass
+    return bilder
+
+
+def zeichne_schritte(daten: dict):
+    """Wie `zeichne`, in kurzen Schritten; das Ergebnis ist der letzte gelieferte Wert."""
     alt = _veraltet(daten)
     lage = _d(daten, "wetter").get("lage")
     lage = lage if isinstance(lage, str) else None
 
     fest = Bild()  # alles, was stillsteht, nur einmal
     _oben(fest, daten, alt)
+    yield []
     hoehe = _landschaft(fest, daten, lage)
+    yield []
     fest.text(1, 37, _s(_d(daten, "uhr"), "zeit"), WEISS, 2)
     huerde_bis = _unten_text(fest, daten, alt)
 
@@ -408,4 +417,5 @@ def zeichne(daten: dict) -> list[bytes]:
         if huerde_bis is not None:
             _huerdenlauf(b, t, huerde_bis)
         bilder.append(b.bytes())
-    return bilder[:1] if len(set(bilder)) == 1 else bilder
+        yield bilder
+    yield bilder[:1] if len(set(bilder)) == 1 else bilder

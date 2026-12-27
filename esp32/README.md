@@ -3,7 +3,33 @@
 `uebersetze.py` macht aus `../pi/wandanzeige` MicroPython-taugliches Python. Der Pi-Code bleibt die einzige Quelle;
 `build/` wird nie eingecheckt und nie von Hand geändert.
 
-Noch nicht dabei: Speichern, Einstellungsseite, QR-Code, Kalender.
+Noch nicht dabei: Einstellungsseite, QR-Code, Kalender.
+
+## Aufspielen
+
+    python -m pip install -r requirements-aufspielen.txt
+    python aufspielen.py --board s3 --firmware <heruntergeladene Datei> --wlan wlan.json --port COM5
+
+`wlan.json`: `{"name": "…", "passwort": "…"}`, bleibt auf diesem Rechner und steht in `.gitignore`. Welche Firmware gebraucht
+wird und wo es sie gibt, steht in `BOARDS` in `aufspielen.py`; die Prüfsumme wird verglichen. Es entsteht ein Abbild für den
+ganzen Flash: Firmware, Programm unter `/app`, eigene Daten unter `/daten`. Beim nächsten Mal wird das Board zuerst gelesen
+und `/daten` übernommen, `--wlan` ist dann nicht mehr nötig. Lässt sich das vorhandene Dateisystem nicht lesen, wird nichts
+geschrieben. `--abbild datei` baut nur (enthält dann die WLAN-Daten).
+Wird das Fenster mittendrin geschlossen, bleibt im Temp-Ordner ein Ordner `wandanzeige-…` mit Zugangsdaten liegen: löschen.
+
+## Start (`geraet/main.py`)
+
+- `/main.py` ruft nach dem Einschalten `los()` auf: Wächter stellen, WLAN verbinden, Kern starten, Uhr per NTP stellen
+  (danach alle 6 Stunden), dann Abrufe und Alexa-Brücke. Bis die Uhr stimmt, zeigt die Tafel „Uhr wird gestellt“.
+- Der Hardware-Wächter startet das Gerät neu, wenn 120 s lang kein Takt fertig wird oder keine 64 KB Speicher am Stück frei
+  sind. Hängen viele Dienste, beginnt ein Takt nach 30 s nichts Neues mehr (`kern._spaet`) und bleibt so unter dieser Grenze.
+- Nach einem Neustart ohne Stromausfall geht die Uhr weiter; antwortet 60 s lang kein Zeitserver, gilt sie.
+- Jede Hintergrundaufgabe hat eine Hülle (`immer`): Ein Fehler steht mit seinem Typ im Protokoll, die Aufgabe beginnt nach
+  1, 2, 4 … 60 s neu.
+- Das Protokoll liegt nur im Speicher (200 Zeilen) und geht über die serielle Leitung raus, nie auf den Flash.
+- 10 Minuten ohne WLAN: Neustart, falls der Funkchip hängt; höchstens einmal je Stunde Laufzeit.
+- `speicher.schreibe` legt erst eine zweite Datei an und benennt sie dann um: nach einem Stromausfall gilt der alte oder der
+  neue Stand.
 
 ## Übersetzen
 
@@ -28,10 +54,14 @@ eingebaute Modul kann sich auf der Firmware anders verhalten.
 
     python -m pytest -m emulator -s
 
-Läuft nicht im Standardlauf (rund 2 bis 10 Minuten) und wird übersprungen, wenn der Emulator fehlt. `ESP32_EMU` zeigt auf
+Läuft nicht im Standardlauf (rund 15 Minuten) und wird übersprungen, wenn der Emulator fehlt. `ESP32_EMU` zeigt auf
 einen Ordner mit `qemu/qemu/bin/` (Espressif-QEMU für Xtensa), `flash.bin` (MicroPython 1.29 `ESP32_GENERIC_S3-SPIRAM_OCT`,
 16 MB) und `pylib/` (Paket `littlefs-python`). Alle Server laufen auf dem eigenen Rechner (Ports ab 5700); immer nur ein
 Lauf zugleich. `-s` zeigt Zeiten und Speicher.
+
+- `test_dauerlauf.py`: das fertige Abbild startet von selbst und spricht mit nachgebauten Diensten; die Leitung fällt dreimal
+  aus, Dienste liefern Fehler. `ESP32_DAUER_MIN=30` für den langen Lauf (Standard 4), `ESP32_PROTOKOLL=datei` schreibt alles mit.
+- `test_stromausfall.py`: 20-mal Strom weg mitten im Speichern.
 
 ## Netz (`geraet/netz.py`)
 

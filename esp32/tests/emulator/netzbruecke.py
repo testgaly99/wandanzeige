@@ -48,7 +48,7 @@ class Bruecke:
         self.port, self.ziele = port, ziele  # Name -> Port auf 127.0.0.1
         self.namen, self.fluesse, self.log = {}, {}, []
         self.gefragt = self.sperre = False
-        self.bytes = 0
+        self.bytes = self.versatz = 0  # versatz: Sekunden, um die die gemeldete Uhrzeit vorgeht
 
     async def start(self):
         for _ in range(100):
@@ -161,7 +161,7 @@ class Bruecke:
             if dp == 53:
                 self._dns(sp, d[8:])
             elif dp == 123:
-                t = int((time.time() + 2208988800) * 2 ** 32)
+                t = int((time.time() + self.versatz + 2208988800) * 2 ** 32)
                 self._udp(nach, 123, sp, bytes([0x24, 1, 0, 0]) + bytes(8) + b"PC\0\0" + bytes(8) + d[48:56]
                           + struct.pack(">QQ", t, t))
 

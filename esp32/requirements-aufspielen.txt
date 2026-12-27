@@ -1,0 +1,3 @@
+# nur für aufspielen.py am PC; beide werden gepflegt
+esptool==5.7.0           # schreibt das Abbild über USB auf den ESP32 (Hersteller Espressif)
+littlefs-python==0.19.2  # baut und liest das Dateisystem von MicroPython
