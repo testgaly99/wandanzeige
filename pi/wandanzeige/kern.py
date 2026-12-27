@@ -190,6 +190,7 @@ class Kern:
         self.ab_cache: dict[str, tuple[list[Abfahrt], datetime]] = {}
         self.kal: dict[str, tuple[list, datetime]] = {}
         self.kal_fehler: set[str] = set()
+        self.kal_ausgelassen = {}  # Name -> Zahl der nicht lesbaren Termine (nur die Fassung für den ESP32 zählt sie)
         self.todos = None
         self._wetter, self._wetter_ort, self._wetter_ab = None, None, None  # Wert, Koordinaten, nächster Versuch
         self._pixoo_bilder = (None, None)  # (Daten und Kürzel, Einzelbilder): gleiche Daten nicht neu malen
@@ -512,7 +513,10 @@ class Kern:
         for name, url in self._kalender_urls():  # je Kalender einzeln: ein kaputter lässt die anderen stehen
             try:
                 roh = await self.q.kalender.hole_ics(self._sitz(), url)
-                self.kal[name] = (self.q.kalender.termine([(name, roh)], heute, KALENDER_TAGE), jetzt)
+                q, daten = self.q.kalender, ([(name, roh)], heute, KALENDER_TAGE)
+                rechne = getattr(q, "termine_async", None)  # auf dem ESP32 in Schritten, sonst stünde solange alles still
+                self.kal[name] = (await rechne(*daten) if rechne else q.termine(*daten), jetzt)
+                self.kal_ausgelassen[name] = getattr(q, "ausgelassen", {}).get(name, 0)
                 self.kal_fehler.discard(name)
                 gut += 1
             except Exception as x:
@@ -1026,6 +1030,10 @@ class Kern:
         h = [HINWEIS_GEHEIMNISSE] if self.geheimnisse_defekt else []
         namen = {k["name"] for k in self.einstellungen["kalender"]}
         h += [f"Kalender „{n}“ nicht lesbar." for n in sorted(self.kal_fehler & namen)]
+        for n in sorted(namen - self.kal_fehler):
+            z = self.kal_ausgelassen.get(n, 0)
+            if z:
+                h.append(f"Kalender „{n}“: " + ("ein Termin ist nicht lesbar." if z == 1 else f"{z} Termine sind nicht lesbar."))
         h += [t for t, bis in self._temp_h.values() if _u(jetzt) < bis]
         if not self.kontingente["transitous"].darf(jetzt) and HINWEIS_TRANSITOUS not in h:
             h.append(HINWEIS_TRANSITOUS)
@@ -1084,9 +1092,17 @@ class Kern:
             n = ANZAHL[w["groesse"]]
             if w["art"] == "kalender":
                 namen = [k["name"] for k in e["kalender"]]  # Reihenfolge der Einstellungen (dicts: in MicroPython ungeordnet)
-                ts = sorted((t for i, name in enumerate(namen) if name not in namen[:i]
-                             for t in self.kal.get(name, ([], None))[0] if _u(t.ende) > _u(jetzt)),
-                            key=lambda t: (_u(t.beginn), t.titel))
+                # je Kalender schon nach Beginn sortiert: nur die nächsten n umrechnen, der ESP32 braucht je Termin 0,1 s
+                ts, u = [], _u(jetzt)
+                for i, name in enumerate(namen):
+                    offen = 0 if name in namen[:i] else n
+                    for t in self.kal.get(name, ([], None))[0]:
+                        if not offen:
+                            break
+                        if _u(t.ende) > u:
+                            ts.append(t)
+                            offen -= 1
+                ts = sorted(ts, key=lambda t: (_u(t.beginn), t.titel))
                 daten = {"termine": [{"farbe": farben.get(t.kalender, "#888888"), "titel": t.titel,
                                       "tag": tag(t.beginn.astimezone(BERLIN).date()),
                                       "zeit": None if t.ganztags else _hm(t.beginn)} for t in ts[:n]],

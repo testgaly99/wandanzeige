@@ -21,6 +21,8 @@ NUR_PI = {"__main__.py", "server.py", "sicherung.py"}
 NUR = {"einstellungen_api.py": {"EinmalCode"}}  # der Rest ist die Einstellungsseite
 # Funktionen mit anderem Rumpf: LittleFS schreibt ohne tempfile, fsync und Dateirechte
 RUEMPFE = {"einstellungen.py": {"_atomar_schreiben": "from geraet.speicher import schreibe\nschreibe(pfad, daten)"}}
+# ganze Dateien, die es für das Gerät neu gibt
+GANZ = {"quellen/kalender.py": "from geraet.kalender import MAX_BYTES, Termin, ausgelassen, hole_ics, termine, termine_async\n"}
 ZUSATZ = {"einstellungen_api.py": "def qr_svg(url):\n    return ''\n"}
 
 # Eingebaute Module der Firmware ESP32_GENERIC_S3-SPIRAM_OCT und ihre Namen (soweit hier brauchbar).
@@ -502,7 +504,7 @@ def uebersetze(ziel):
     for p in sorted(QUELLE.rglob("*.py")):
         rel = p.relative_to(QUELLE).as_posix()
         if rel not in NUR_PI:
-            fertig[rel] = uebersetze_text(p.read_text("utf-8"), rel)
+            fertig[rel] = MARKE + GANZ[rel] if rel in GANZ else uebersetze_text(p.read_text("utf-8"), rel)
     if paket.exists():
         shutil.rmtree(paket)
     for rel, text in fertig.items():

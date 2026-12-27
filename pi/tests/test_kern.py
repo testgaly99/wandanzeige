@@ -782,6 +782,50 @@ def test_kalender_kaputt_alter_stand_bleibt(tmp_path, lade_fixture):
     assert "Wochenrunde" in [t["titel"] for t in k["daten"]["termine"]]
 
 
+def test_ausgelassene_termine_stehen_im_hinweis_und_rechnen_gibt_ab(tmp_path, lade_fixture, anzeige_vertrag):
+    """Die Fassung für den ESP32 lässt aus, was sie nicht sicher lesen kann, und rechnet in Schritten (`termine_async`)."""
+    a = kalender_aufbau(tmp_path, lade_fixture)
+    a.sitz.antworte(K2, daten=lade_fixture("kalender/syn_ganztags.ics"))
+    q, zahl = a.kern.q.kalender, {}
+
+    async def termine_async(ics, von, tage):
+        q2.ausgelassen[ics[0][0]] = zahl.get(ics[0][0], 0)
+        return q.termine(ics, von, tage)
+    q2 = SimpleNamespace(hole_ics=q.hole_ics, termine=None, termine_async=termine_async, ausgelassen={})
+    a.kern.q.kalender = q2
+    zahl.update({"Kalender 1": 1, "Kalender 2": 3})
+    r(a.kern.takt(hm(7, 0)))
+    d = a.kern.anzeige_daten(hm(7, 0, 1))
+    assert d["hinweis"] == "Kalender „Kalender 1“: ein Termin ist nicht lesbar. · Kalender „Kalender 2“: 3 Termine sind nicht lesbar."
+    anzeige_vertrag(d)
+    a.sitz.antworte(K1, status=500)  # eine alte Zahl gilt nicht neben „nicht lesbar“
+    zahl.clear()
+    r(a.kern.takt(hm(7, 15, 1)))
+    assert a.kern.anzeige_daten(hm(7, 15, 2))["hinweis"] == "Kalender „Kalender 1“ nicht lesbar."
+
+
+def test_kalender_anzeige_rechnet_nur_die_naechsten_termine(tmp_path):
+    """Jeder Takt und jeder Alexa-Befehl baut die Anzeige: 400 Termine umzurechnen hielt den ESP32 40 s an."""
+    gelesen = []
+
+    class T:
+        ganztags, kalender = False, "Kalender 1"
+
+        def __init__(self, n):
+            self.titel, self.beginn = f"T{n}", hm(6, 0) + timedelta(minutes=10 * n)
+
+        @property
+        def ende(self):
+            gelesen.append(self.titel)
+            return self.beginn + timedelta(minutes=5)
+    k = Aufbau(tmp_path).kern
+    k.kal = {"Kalender 1": ([T(n) for n in range(400)], hm(7, 0))}
+    w = next(w for w in k.anzeige_daten(hm(7, 0))["widgets"] if w["art"] == "kalender")
+    titel = [t["titel"] for t in w["daten"]["termine"]]
+    assert titel[:2] == ["T6", "T7"] and len(titel) > 2
+    assert len(gelesen) <= 6 + len(titel)
+
+
 def test_todos_sortiert_und_formatiert(tmp_path, anzeige_vertrag):
     a = Aufbau(tmp_path, geheim={"todoist_token": "test-token-todo"}, einst={"todoist_projekt": "Haushalt"})
     a.sitz.antworte(PROJEKTE, json={"results": [{"id": "p1", "name": "Haushalt"}]})

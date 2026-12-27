@@ -5,27 +5,14 @@ from gemeinsam import fingerabdruck, neuer_kern, norm, warte
 from wandanzeige import ausgaenge, demo
 from wandanzeige.modelle import BERLIN, UTC
 from wandanzeige.pixoo import PixooAttrappe
-from wandanzeige.quellen import kalender
 
 START = datetime(2027, 3, 1, 7, 0, tzinfo=BERLIN)
 
 
-class Quellen(demo.DemoQuellen):
-    """Ohne Kalender-Dateien: icalendar gibt es in der Übersetzung noch nicht."""
-
-    def __init__(self, uhr):
-        super().__init__(uhr)
-        self.kalender.termine = lambda *a: []
-
-    async def _hole_ics(self, sitzung, url):
-        return b""
-
-
 class Lauf:
     def __init__(self):
-        kalender.termine = lambda *a: []
         self.jetzt, self.aus = START, ausgaenge.Attrappe()
-        self.kern = neuer_kern(demo.DrehbuchKern, START, Quellen(lambda: self.jetzt), self.aus, PixooAttrappe())
+        self.kern = neuer_kern(demo.DrehbuchKern, START, demo.DemoQuellen(lambda: self.jetzt), self.aus, PixooAttrappe())
 
     def takt(self, i):
         self.jetzt = (START.astimezone(UTC) + timedelta(seconds=30 * i)).astimezone(BERLIN)

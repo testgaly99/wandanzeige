@@ -89,4 +89,17 @@ async def melden():
 
 
 main.melde_speicher = melden
+from wandanzeige.quellen import kalender
+
+rechne = kalender.termine_async
+
+
+async def gemessen(ics, von, tage):
+    t = time.ticks_ms()
+    ts = await rechne(ics, von, tage)
+    print("@K" + json.dumps({"termine": len(ts), "ms": seit(t), "ausgelassen": kalender.ausgelassen}))
+    return ts
+
+
+kalender.termine_async = gemessen
 main.los(Leitung())

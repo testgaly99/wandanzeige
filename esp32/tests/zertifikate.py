@@ -8,7 +8,7 @@ OHNE_FENSTER = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 NAMEN = ("gut.test", "zwei.test", "drei.test", "vier.test", "fuenf.test", "sechs.test")
 # für den Dauerlauf: der Test-Server spielt diese Dienste, die PPP-Brücke lenkt ihre Namen auf diesen Rechner
 DIENSTE = ("apis.deutschebahn.com", "api.transitous.org", "api.todoist.com", "api.brightsky.dev", "ntfy.sh",
-           "api-v3.voicemonkey.io", "worker.test")
+           "api-v3.voicemonkey.io", "worker.test", "kalender.test")
 
 
 def openssl():

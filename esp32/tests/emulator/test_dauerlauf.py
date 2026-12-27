@@ -22,7 +22,9 @@ from test_emulator import HIER, PORT, SCHLUESSEL, Gegenstelle, emu_zerts  # noqa
 from test_netz import PIXOO
 from test_vergleich import beispiele
 from wandanzeige import demo, einstellungen as ein
+from wandanzeige.kern import KALENDER_TAGE
 from wandanzeige.modelle import BERLIN, UTC
+from wandanzeige.quellen import kalender
 
 pytestmark = pytest.mark.emulator
 DAUER_S = float(os.environ.get("ESP32_DAUER_MIN", 4)) * 60
@@ -40,6 +42,20 @@ def verschoben(text, basis, jetzt):
     def neu(m):
         return (datetime.fromisoformat(m[0].replace("Z", "+00:00")) + d).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)", neu, text)
+
+
+def grosser_kalender():
+    """300 laufende Serien und 500 künftige Einzeltermine: viel mehr als ein echter Kalender."""
+    z = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//test//DE"]
+    for n in range(800):
+        z += ["BEGIN:VEVENT", "UID:syn%d" % n, "SUMMARY:Termin %d" % n]
+        if n < 300:
+            z += ["DTSTART;TZID=Europe/Berlin:202%d010%dT%02d0000" % (n % 7, 1 + n % 9, n % 24), "DURATION:PT1H",
+                  "RRULE:FREQ=WEEKLY;BYDAY=" + ("MO", "TU,TH", "FR")[n % 3]]
+        else:
+            z += ["DTSTART:2027%02d%02dT100000Z" % (3 + n % 9, 1 + n % 28), "DTEND:2027%02d%02dT110000Z" % (3 + n % 9, 1 + n % 28)]
+        z.append("END:VEVENT")
+    return "\r\n".join(z + ["END:VCALENDAR", ""])
 
 
 class Welt(Gegenstelle):
@@ -93,6 +109,8 @@ class Welt(Gegenstelle):
             text = d["todoist/syn_%s_s%d.json" % ("projekte" if pfad.endswith("projects") else "aufgaben", s)]
         elif host == "api.brightsky.dev":
             text = verschoben(d["wetter/current.json"], datetime(2027, 3, 1, 7, 10, tzinfo=BERLIN), self.jetzt())
+        elif host == "kalender.test":
+            text = grosser_kalender()
         else:  # Handy und Alexa-Gerät
             await request.read()
             text = "{}"
@@ -175,8 +193,7 @@ def abbild(flash, zerts, pi_schluessel=SCHLUESSEL):
     assert b"chip_start" in dateien["main.py"]
     for name in ("chip_netz.py", "chip_start.py"):
         dateien["app/" + name] = (HIER / name).read_bytes()
-    geheim = {**demo.DEMO_GEHEIMNISSE, "pi_schluessel": pi_schluessel}
-    geheim.pop("ics_1")  # Kalender folgen später
+    geheim = {**demo.DEMO_GEHEIMNISSE, "pi_schluessel": pi_schluessel, "ics_1": "https://kalender.test/syn.ics"}
     for name, d in (("einstellungen", einstellungen()), ("geheimnisse", geheim), ("wlan", {"name": "test-netz", "passwort": "test-pass"})):
         dateien[f"daten/{name}.json"] = json.dumps(d).encode()
     emu.baue_flash(flash, dateien)
@@ -255,10 +272,14 @@ def test_abbild_startet_von_selbst_und_haelt_durch(welt, tmp_path):
             alle.setdefault(name, []).extend(r)
     for name, r in sorted(alle.items(), key=lambda x: -max(x[1])):
         print("ohne Abgabe: %-14s %4d-mal über 200 ms, Median %5d, längste %5d ms" % (name, len(r), statistics.median(r), max(r)))
+    kal = [json.loads(z[2:]) for z in text if z.startswith("@K")]
+    print("Kalender:", kal)
     print("gespeichert:", werte[-1]["gespeichert"], "Pixoo-Aufrufe:", len(welt.pixoo_log), "Abrufe:", len(welt.anfragen))
     assert sum("Start (Grund" in z for z in text) == 1 and not any("Traceback" in z or "Guru" in z for z in text)
     assert [x for x in lebend if x[2] is None] == [] and len(dauern) >= DAUER_S / ALLE_S / 3
     assert len(zurueck) == 3 and max(zurueck) < 120
+    soll = kalender.termine([("K", grosser_kalender().encode())], START.date(), KALENDER_TAGE)
+    assert kal and {k["termine"] for k in kal} == {len(soll)} and not any(sum(k["ausgelassen"].values()) for k in kal)
     bilder = [p for p in welt.pixoo_log if p[1] == "Draw/SendHttpGif"]
     assert {p[4] for p in bilder} == {16384} and any(p[2] == 7 for p in bilder)  # auch ganze Bildfolgen
     assert not any(g in z for z in text for g in (SCHLUESSEL, "test-pass", "demo-token", "demo-thema"))

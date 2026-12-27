@@ -63,7 +63,6 @@ def szene(name):
     zeit, lage, temp, fahrplan, sonderfall = SZENEN[name]
     start = datetime.fromisoformat(zeit).replace(tzinfo=BERLIN)
     quellen = Quellen(start, lage, temp, fahrplan)
-    quellen.kalender.termine = lambda *a: []  # Kalender gibt es in der Übersetzung noch nicht
     kern = neuer_kern(demo.DemoKern, start, quellen, ausgaenge.Attrappe(), PixooAttrappe(), feste_fahrten=[])
     warte(kern._hole_wetter(start))
     warte(kern.zeige_abfahrten(None, start))

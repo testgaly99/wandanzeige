@@ -3,7 +3,7 @@
 `uebersetze.py` macht aus `../pi/wandanzeige` MicroPython-taugliches Python. Der Pi-Code bleibt die einzige Quelle;
 `build/` wird nie eingecheckt und nie von Hand geändert.
 
-Noch nicht dabei: Einstellungsseite, QR-Code, Kalender.
+Noch nicht dabei: Einstellungsseite, QR-Code.
 
 ## Aufspielen
 
