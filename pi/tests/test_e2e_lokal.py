@@ -1210,7 +1210,8 @@ def test_szenario_5_route_starten_und_warnung_ueber_alle_kanaele(umgebung):
     u.warte_ansicht("WARNUNG", 4000)
     prot = u.attrappe.protokoll
     assert any(p[0] == "handy" and p[1] == "Zeit zum Losgehen" for p in prot), prot
-    assert ("voice_monkey", "demo-lampen") in prot and ("voice_monkey", "demo-ansage") in prot, prot
+    text = next(p[2] for p in prot if p[0] == "handy" and p[1] == "Zeit zum Losgehen")
+    assert ("voice_monkey", "demo-lampen") in prot and ("voice_monkey", "demo-ansage", text) in prot, prot  # D-136
     u.demo_sichtbar("WARNUNG")
     MESSUNG["bruecke"]["attrappe_protokoll_5"] = [p[:2] for p in prot]
 
