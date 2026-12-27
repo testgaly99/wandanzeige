@@ -65,6 +65,10 @@ def test_abbild_startet_das_programm(ordner, capsys):
     d = dateien(a)
     assert d["main.py"] == aufspielen.MAIN and d["app/geraet/main.py"].startswith(b'"""Startprogramm')
     assert {"app/wandanzeige/kern.py", "app/geraet/wurzeln.pem", "app/datetime.py", "app/urllib/parse.py"} <= set(d)
+    web = {p.relative_to(aufspielen.WEB).as_posix(): p.read_bytes() for p in aufspielen.WEB.rglob("*") if p.is_file()}
+    html = web["einstellungen.html"] = web["einstellungen.html"].replace(b'<html lang="de">', b'<html lang="de" data-geraet="esp32">')
+    assert b"esp32" in html  # daran erkennt die Seite schon vor der Anmeldung, welche Hilfe passt
+    assert {n[8:]: w for n, w in d.items() if n.startswith("app/web/")} == web and "schriften/OFL.txt" in web
     assert json.loads(d["daten/wlan.json"]) == {"name": "test-netz", "passwort": GEHEIM}
     assert not any("__pycache__" in n for n in d)
     aus = capsys.readouterr()
@@ -82,6 +86,26 @@ def test_neues_programm_behaelt_die_daten(ordner, board, capsys):
     assert json.loads(neu["daten/wlan.json"])["passwort"] == GEHEIM and "app/alt.py" not in neu
     assert [r[1] for r in board.rufe] == ["read-flash", "write-flash"] * 2
     assert GEHEIM not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kaputt", [b'{"passwort_hash": "ab', b"", b"[1]", b"\xff\xfe"])
+def test_kaputte_zugangsdatei_wird_beiseitegelegt(ordner, board, capsys, kaputt):
+    """Sonst sperrte sie nach dem Aufspielen weiter jede Anmeldung; die übrigen Daten bleiben."""
+    lauf(ordner, "--wlan", str(ordner / "wlan.json"), "--port", "COM9")
+    d = dateien(board.flash)
+    d.update({"daten/geheimnisse.json": kaputt, "daten/einstellungen.json": b'{"fussweg_min": 9}'})
+    board.flash = aufspielen.baue_abbild(FIRMWARE, d, S3)
+    lauf(ordner, "--port", "COM9")
+    neu = dateien(board.flash)
+    assert "daten/geheimnisse.json" not in neu and neu["daten/geheimnisse.json.kaputt"] == kaputt
+    assert neu["daten/einstellungen.json"] == b'{"fussweg_min": 9}' and "daten/wlan.json" in neu
+    assert "Passwort" in capsys.readouterr().out
+    neu["daten/geheimnisse.json"] = b'{"ics_1": "test-token-123"}'
+    board.flash = aufspielen.baue_abbild(FIRMWARE, neu, S3)
+    lauf(ordner, "--port", "COM9")
+    assert dateien(board.flash)["daten/geheimnisse.json"] == b'{"ics_1": "test-token-123"}'  # heile bleiben
+    aus = capsys.readouterr().out
+    assert "beschädigt" not in aus and "test-token-123" not in aus
 
 
 def test_fremder_inhalt_gilt_als_leer_ein_kaputtes_dateisystem_nicht(ordner, board):

@@ -12,3 +12,13 @@ def randbelow(n):
         r = int.from_bytes(urandom(4), "big")
         if r < grenze:
             return r % n
+
+
+def token_bytes(n):
+    if urandom is None:
+        raise NotImplementedError("os.urandom fehlt")
+    return urandom(n)
+
+
+def token_hex(n):
+    return token_bytes(n).hex()

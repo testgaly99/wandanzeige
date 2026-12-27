@@ -71,6 +71,7 @@ summary { display: flex; align-items: center; cursor: pointer; padding: 0 0.5rem
 .meldung.fehler { color: var(--aus); }
 ul.treffer { list-style: none; padding: 0; margin: 0.5rem 0 0; display: grid; gap: 0.4rem; }
 ul.treffer button { width: 100%; justify-content: flex-start; text-align: left; }
+pre { white-space: pre-wrap; font-size: 0.75rem; color: var(--leise); }
 .ok-aus { font-weight: 700; }
 [data-ok=false] { color: var(--aus); }
 [data-ok=true] .ok-aus { color: var(--ok); }

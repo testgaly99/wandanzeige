@@ -349,7 +349,7 @@ def test_passwort_setzen_nur_ueber_heimnetz_ip_oder_local(u, host):
     async def t(c):
         status, inhalt, r = await c.post("/api/passwort-setzen", {"passwort": PW}, host=host)
         assert status == 403, (host, status)
-        assert inhalt == {"fehler": "Ersteinrichtung bitte über die Heimnetz-Adresse des Pi (wandanzeige.local oder die IP aus hostname -I)."}
+        assert inhalt == {"fehler": "Zum Einrichten bitte die Adresse wandanzeige.local oder die IP-Adresse der Wandanzeige verwenden (sie steht in der Geräteliste deines Routers)."}
         assert "sitzung" not in r.cookies
         assert not u.pfade["geheimnisse"].exists()
     u.lauf(t)
@@ -636,6 +636,26 @@ def test_worker_url_mit_richtigem_passwort_wird_gespeichert_ohne_passwortfeld(u)
                                     sitzung=await c.mit_passwort())
         assert status == 200
         assert u.kern.aufrufe == [("speichere_einstellungen", {"teil": {"worker_url": "wss://worker.example/ws"}})]
+    u.lauf(t)
+
+
+@pytest.mark.parametrize("url", ["ws://fremd.example/ws", "https://worker.example/pi", "worker.example/pi", "wss://", "wss:///pi",
+                                 "wss://worker.example:abc/pi", "wss://a b/pi", "wss://n:w@worker.example/pi", "wss://worker.example/a\nb"])
+def test_unbrauchbare_worker_url_400_ohne_fehlversuch(u, url):
+    async def t(c):
+        sitzung = await c.mit_passwort()
+        for _ in range(6):  # ein Tippfehler in der Adresse sperrt niemanden aus
+            status, inhalt, _ = await c.post("/api/einstellungen", {"worker_url": url, "passwort": "falsch-falsch"}, sitzung=sitzung)
+            assert status == 400 and inhalt == {"fehler": "worker_url: Die Adresse muss mit wss:// beginnen, zum Beispiel wss://name.beispiel.workers.dev/pi"}
+        assert u.kern.aufrufe == []
+    u.lauf(t)
+
+
+@pytest.mark.parametrize("url", ["", "wss://worker.example/pi", "wss://worker.example:8443/pi", "ws://127.0.0.1:8787/pi"])
+def test_brauchbare_worker_url(u, url):
+    async def t(c):
+        status, _, _ = await c.post("/api/einstellungen", {"worker_url": url, "passwort": PW}, sitzung=await c.mit_passwort())
+        assert status == 200 and u.kern.aufrufe == [("speichere_einstellungen", {"teil": {"worker_url": url}})]
     u.lauf(t)
 
 

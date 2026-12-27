@@ -28,6 +28,12 @@ class Wlan:
         except (OSError, RuntimeError):
             return False
 
+    def adresse(self):
+        """IP-Adresse im Heimnetz; OSError ohne Verbindung."""
+        if not self.steht():
+            raise OSError("kein Netz")
+        return self._leitung.ifconfig()[0]
+
     async def halte(self):
         name, passwort = self._daten.get("name"), self._daten.get("passwort")
         if not name:
@@ -51,6 +57,7 @@ class Wlan:
         try:
             if self._leitung is None:  # erst hier: auch das kann scheitern
                 import network
+                network.hostname("wandanzeige")  # im Heimnetz dann auch als wandanzeige.local zu finden
                 self._leitung = network.WLAN(network.STA_IF)
             l = self._leitung
             l.active(True)

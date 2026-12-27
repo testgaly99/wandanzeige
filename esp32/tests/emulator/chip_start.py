@@ -19,6 +19,9 @@ class Leitung:
     def isconnected(self):
         return self.ppp is not None and self.ppp.isconnected()
 
+    def ifconfig(self):
+        return self.ppp.ifconfig()
+
     def disconnect(self):
         if self.ppp:
             self.ppp.disconnect()

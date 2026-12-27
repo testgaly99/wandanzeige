@@ -1,4 +1,5 @@
-"""Attrappe: ohne QR-Bibliothek zeigt die Tafel die Adresse als Text (die Matrix ist zu groß zum Zeichnen)."""
+"""Der Ausschnitt des Pakets qrcode, den pixoo_bild benutzt; gerechnet wird in geraet/qr.py (immer Fehlerkorrektur L)."""
+from geraet import qr
 
 
 class constants:
@@ -6,11 +7,11 @@ class constants:
 
 
 class QRCode:
-    def __init__(self, **k):
+    def __init__(self, border, error_correction):
         pass
 
     def add_data(self, daten):
-        pass
+        self._daten = daten
 
     def get_matrix(self):
-        return [[False] * 64] * 64
+        return qr.matrix(self._daten)

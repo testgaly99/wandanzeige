@@ -1,4 +1,5 @@
-"""Nur ip_address() für IPv4. shortcut: IPv6 gilt als ungültig, nachrüsten, wenn der Pixoo so eine Adresse bekommt."""
+"""ip_address() und ip_network() nur für IPv4. shortcut: IPv6 gilt als ungültig und in keinem Netz enthalten; nachrüsten,
+wenn der Webserver oder der Pixoo so eine Adresse bekommt."""
 
 # wie CPython „is_private“ für IPv4: (Adresse, Länge des Netzanteils)
 _PRIVAT = (("0.0.0.0", 8), ("10.0.0.0", 8), ("127.0.0.0", 8), ("169.254.0.0", 16), ("172.16.0.0", 12),
@@ -18,11 +19,26 @@ def _zahl(text):
 
 class IPv4Address:
     def __init__(self, text):
-        n = _zahl(text)
+        n = self._n = _zahl(text)
         self.is_private = any(n >> (32 - l) == _zahl(netz) >> (32 - l) for netz, l in _PRIVAT)
         self.is_loopback = n >> 24 == 127
         self.is_link_local = n >> 16 == 169 << 8 | 254
 
 
+class IPv4Network:
+    def __init__(self, text):
+        netz, _, laenge = text.partition("/")
+        self._rest = 32 - int(laenge)
+        self._netz = None if ":" in netz else _zahl(netz) >> self._rest
+
+    def __contains__(self, adresse):
+        return self._netz is not None and adresse._n >> self._rest == self._netz
+
+
 def ip_address(text):
+    if not isinstance(text, str):
+        raise ValueError("keine Adresse")
     return IPv4Address(text)
+
+
+ip_network = IPv4Network

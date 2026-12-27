@@ -269,3 +269,21 @@ def zeit_grenzen():
         except (ValueError, ArithmeticError):  # CPython: OverflowError
             aus.append("Fehler")
     return aus
+
+
+def qr_codes(liste):
+    from geraet import qr
+    return [["".join("#" if x else "." for x in reihe) for reihe in qr.matrix(t)] + [qr.svg(t)] for t in liste]
+
+
+def passwort_hashes(liste, runden):
+    from geraet import netz, passwort as p
+    p.RUNDEN = runden
+    return [p.rechne(netz._lies_json(t.encode()), bytes(range(16))).hex() for t in liste]  # wie eine Anfrage der Seite
+
+
+def druckbar_und_heimnetz(texte, ips):
+    import _h
+    from geraet import netz
+    from wandanzeige.einstellungen_api import ist_heimnetz
+    return [[_h.isprintable(netz._ein_zeichen(t)) for t in texte], [ist_heimnetz(ip) for ip in ips]]

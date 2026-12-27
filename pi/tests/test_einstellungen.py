@@ -301,7 +301,7 @@ def test_hinweis_nennt_keine_fachbegriffe(tmp_path):
     p = tmp_path / "einstellungen.json"
     p.write_text("{kaputt", encoding="utf-8")
     e.lade(p)
-    assert "Kopie der alten Datei liegt auf dem Pi" in e.rueckfall_hinweis
+    assert "Kopie der alten Datei liegt auf dem Gerät" in e.rueckfall_hinweis
     assert ".kaputt" not in e.rueckfall_hinweis and "Datenordner" not in e.rueckfall_hinweis
 
 

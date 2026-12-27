@@ -33,7 +33,7 @@ def test_nach_jedem_stromausfall_gilt_der_alte_oder_der_neue_stand(emu_zerts, tm
             leser.warte("gespeichert", 30)
             time.sleep(zufall.uniform(0, 2))
         finally:
-            e.p.kill()  # kein Herunterfahren: der Strom ist weg
+            e.strom_weg()  # kein Herunterfahren
             leser.ende = True
             leser.faden.join(5)
             e.ende()

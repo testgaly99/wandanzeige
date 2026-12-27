@@ -1,4 +1,5 @@
 """Zähler für Gratis-Kontingente. Zeiträume wechseln um 00:00 Berlin (Tag) bzw. am Monatsersten."""
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -49,9 +50,9 @@ class Kontingent:
 
 
 def standard_kontingente() -> dict[str, Kontingent]:
-    """Bei jedem Aufruf neue, voneinander unabhaengige Zaehler."""
-    return {
-        "transitous": Kontingent("transitous", 720, 650, "tag"),
-        "voice_monkey": Kontingent("voice_monkey", 200, 180, "monat"),
-        "ntfy": Kontingent("ntfy", 250, 200, "tag"),
-    }
+    """Bei jedem Aufruf neue, voneinander unabhaengige Zaehler, in der Reihenfolge der Statusseite."""
+    return OrderedDict([  # dicts sind in MicroPython ungeordnet
+        ("transitous", Kontingent("transitous", 720, 650, "tag")),
+        ("voice_monkey", Kontingent("voice_monkey", 200, 180, "monat")),
+        ("ntfy", Kontingent("ntfy", 250, 200, "tag")),
+    ])

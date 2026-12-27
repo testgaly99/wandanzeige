@@ -17,13 +17,15 @@ ERSATZ = HIER / "ersatz"
 GERAET = HIER / "geraet"
 MARKE = "# übersetzt von uebersetze.py, nicht ändern\n"
 
-NUR_PI = {"__main__.py", "server.py", "sicherung.py"}
-NUR = {"einstellungen_api.py": {"EinmalCode"}}  # der Rest ist die Einstellungsseite
-# Funktionen mit anderem Rumpf: LittleFS schreibt ohne tempfile, fsync und Dateirechte
-RUEMPFE = {"einstellungen.py": {"_atomar_schreiben": "from geraet.speicher import schreibe\nschreibe(pfad, daten)"}}
+NUR_PI = {"__main__.py", "sicherung.py"}
+# Funktionen mit anderem Rumpf: LittleFS schreibt ohne tempfile, fsync und Dateirechte; scrypt braucht 16 MB
+RUEMPFE = {"einstellungen.py": {"_atomar_schreiben": "from geraet.speicher import schreibe\nschreibe(pfad, daten)"},
+           "einstellungen_api.py": {
+               "passwort_hash": "from geraet.passwort import rechne\nreturn rechne(pw, salz)",
+               "_hash": "from geraet.passwort import rechne_geteilt\nreturn await rechne_geteilt(pw, salz)",
+               "qr_svg": "from geraet.qr import svg\nreturn svg(url)"}}
 # ganze Dateien, die es für das Gerät neu gibt
 GANZ = {"quellen/kalender.py": "from geraet.kalender import MAX_BYTES, Termin, ausgelassen, hole_ics, termine, termine_async\n"}
-ZUSATZ = {"einstellungen_api.py": "def qr_svg(url):\n    return ''\n"}
 
 # Eingebaute Module der Firmware ESP32_GENERIC_S3-SPIRAM_OCT und ihre Namen (soweit hier brauchbar).
 # asyncio, re, hashlib, binascii: an der Firmware gemessen; der Rest aus der pyscript-Laufzeit derselben Version.
@@ -70,9 +72,9 @@ FEHLEN = set(dir(builtins)) - MP_BUILTINS - {"TimeoutError", "__file__", "__doc_
 RE_ARGUMENTE = {"compile": 1, "match": 2, "search": 2, "sub": 3}
 # Zeichenketten-Methoden, die _h nachbaut, und Methoden, die es dort nicht oder anders gibt
 ERSETZT = {"upper", "lower", "casefold", "ljust", "rjust", "zfill", "translate", "removeprefix", "removesuffix",
-           "strftime", "isdecimal"}
-VERBOTEN = {"sort", "title", "capitalize", "swapcase", "isalnum", "isupper", "islower", "isprintable",
-            "isnumeric", "isidentifier", "istitle", "isalpha", "isspace", "groups", "start", "format_map", "expandtabs", "bit_length", "fullmatch",
+           "strftime", "isdecimal", "isprintable"}
+VERBOTEN = {"sort", "title", "capitalize", "swapcase", "isalnum", "isupper", "islower", "isnumeric", "isidentifier", "istitle",
+            "isalpha", "isspace", "groups", "start", "format_map", "expandtabs", "bit_length", "fullmatch",
             "is_relative_to", "end", "span", "add_done_callback"}
 KNOTEN = set("""Module FunctionDef AsyncFunctionDef ClassDef Return Delete Assign AugAssign AnnAssign For AsyncFor
 While If With AsyncWith Raise Try Assert Import ImportFrom Nonlocal Global Expr Pass Break Continue BoolOp NamedExpr
@@ -218,8 +220,8 @@ class Uebersetzer(ast.NodeTransformer):
                 self.fehler(k, f"{name}: das Suchmuster muss fest im Aufruf stehen")
             if not _muster_ok(muster.value):
                 self.fehler(k, f"{name}: Suchmuster {muster.value!r} kann MicroPython nicht")
-        elif name == "json.dumps" and any(w.arg != "sort_keys" for w in k.keywords):
-            self.fehler(k, "json.dumps kennt dort nur sort_keys (nachgebaut)")
+        elif name == "json.dumps" and any(w.arg not in ("sort_keys", "ensure_ascii") for w in k.keywords):
+            self.fehler(k, "json.dumps kennt dort nur sort_keys (nachgebaut), ensure_ascii fällt weg")
         elif name in self.enums:
             self.fehler(k, f"{name}(Wert) geht mit dem Ersatz für Enum nicht")
         elif name == "isinstance" and isinstance(k.args[1], ast.BinOp):
@@ -426,7 +428,8 @@ class Uebersetzer(ast.NodeTransformer):
         self.generic_visit(n)
         if name == "sorted":
             n.func = _h("sortiert").func
-        elif name == "json.dumps" and n.keywords:
+        elif name == "json.dumps" and n.keywords:  # Umlaute bleiben dort immer Umlaute
+            n.keywords = [w for w in n.keywords if w.arg != "ensure_ascii"]
             n.func = _h("dumps").func
         elif name == "os.replace":
             n.func = _h("ersetze").func
@@ -439,23 +442,6 @@ class Uebersetzer(ast.NodeTransformer):
 
 def _namen(knoten):
     return {k.id for k in ast.walk(knoten) if isinstance(k, ast.Name)}
-
-
-def _auswahl(baum, behalten):
-    """Nur die genannten Definitionen samt den Konstanten und Importen, die sie brauchen."""
-    koerper, gebraucht = [], set()
-    for k in reversed(baum.body):
-        if isinstance(k, (ast.Import, ast.ImportFrom)):
-            namen = {(a.asname or a.name).split(".")[0] for a in k.names}
-        elif isinstance(k, ast.Assign):
-            namen = {n for t in k.targets for n in _namen(t)}
-        else:
-            namen = {getattr(k, "name", None)}
-        if namen & (behalten | gebraucht):
-            koerper.insert(0, k)
-            gebraucht |= _namen(k)
-    baum.body = koerper
-    return baum
 
 
 def _module():
@@ -483,14 +469,12 @@ def _namen_in(modul):
 def uebersetze_text(quelltext, datei):
     baum = ast.parse(quelltext, datei)
     u = Uebersetzer(datei, _module())
-    if datei in NUR:
-        baum = _auswahl(baum, NUR[datei])
     for k in ast.walk(baum):  # vor dem Prüfen: was ersetzt wird, muss nicht übersetzbar sein
         if isinstance(k, (ast.FunctionDef, ast.AsyncFunctionDef)) and k.name in RUEMPFE.get(datei, {}):
             k.body = ast.parse(RUEMPFE[datei][k.name]).body
     u.pruefe(baum)
     baum = ast.fix_missing_locations(u.visit(baum))
-    return MARKE + "import _h\n" + ast.unparse(baum) + "\n" + ZUSATZ.get(datei, "")
+    return MARKE + "import _h\n" + ast.unparse(baum) + "\n"
 
 
 def uebersetze(ziel):

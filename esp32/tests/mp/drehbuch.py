@@ -19,12 +19,12 @@ class Lauf:
         warte(self.kern.takt(self.jetzt))
 
     def stand(self):
-        """(Ansicht, Anzeige-Daten, Pixoo-Daten, Bild); der QR-Code ist in der Übersetzung eine Attrappe."""
+        """(Ansicht, Anzeige-Daten, Pixoo-Daten, Bild); der QR-Code für den Browser sieht als SVG anders aus."""
         a = self.kern.anzeige_daten(self.jetzt)
         p = self.kern.pixoo_daten(self.jetzt)
         bild = fingerabdruck(self.kern._pixoo_bilder[1])
         gezeichnet = self.kern._pixoo_bilder[0][0]["ansicht"]  # das Drehbuch schaltet erst nach dem Zeichnen um
-        if gezeichnet in ("EINSTELLUNGEN_QR", "PASSWORT_CODE"):  # QR-Attrappe bzw. Zufallscode
+        if gezeichnet == "PASSWORT_CODE":  # Zufallscode
             bild = None
         for d in (a, p):
             if d["qr"]:

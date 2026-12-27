@@ -3,8 +3,6 @@
 `uebersetze.py` macht aus `../pi/wandanzeige` MicroPython-taugliches Python. Der Pi-Code bleibt die einzige Quelle;
 `build/` wird nie eingecheckt und nie von Hand geändert.
 
-Noch nicht dabei: Einstellungsseite, QR-Code.
-
 ## Aufspielen
 
     python -m pip install -r requirements-aufspielen.txt
@@ -12,9 +10,9 @@ Noch nicht dabei: Einstellungsseite, QR-Code.
 
 `wlan.json`: `{"name": "…", "passwort": "…"}`, bleibt auf diesem Rechner und steht in `.gitignore`. Welche Firmware gebraucht
 wird und wo es sie gibt, steht in `BOARDS` in `aufspielen.py`; die Prüfsumme wird verglichen. Es entsteht ein Abbild für den
-ganzen Flash: Firmware, Programm unter `/app`, eigene Daten unter `/daten`. Beim nächsten Mal wird das Board zuerst gelesen
+ganzen Flash: Firmware, Programm unter `/app` (dabei `../pi/web`), eigene Daten unter `/daten`. Beim nächsten Mal wird das Board zuerst gelesen
 und `/daten` übernommen, `--wlan` ist dann nicht mehr nötig. Lässt sich das vorhandene Dateisystem nicht lesen, wird nichts
-geschrieben. `--abbild datei` baut nur (enthält dann die WLAN-Daten).
+geschrieben. Eine kaputte Datei mit Passwort und Zugangsdaten legt es als `geheimnisse.json.kaputt` beiseite. `--abbild datei` baut nur (enthält dann die WLAN-Daten).
 Wird das Fenster mittendrin geschlossen, bleibt im Temp-Ordner ein Ordner `wandanzeige-…` mit Zugangsdaten liegen: löschen.
 
 ## Start (`geraet/main.py`)
@@ -30,6 +28,24 @@ Wird das Fenster mittendrin geschlossen, bleibt im Temp-Ordner ein Ordner `wanda
 - 10 Minuten ohne WLAN: Neustart, falls der Funkchip hängt; höchstens einmal je Stunde Laufzeit.
 - `speicher.schreibe` legt erst eine zweite Datei an und benennt sie dann um: nach einem Stromausfall gilt der alte oder der
   neue Stand.
+
+## Einstellungsseite (`geraet/webserver.py`)
+
+- Adresse: `http://wandanzeige.local/einstellungen` oder die IP-Adresse (Geräteliste des Routers), Port 80. Solange kein Passwort
+  gesetzt ist und der Pixoo schon eingetragen ist, zeigt er sie als QR-Code.
+- `einstellungen_api.py` und `server.py` werden übersetzt wie der übrige Code: Alle Schutzregeln stehen nur dort. Der Webserver
+  bildet den Ausschnitt von `aiohttp.web` nach, den sie benutzen, und lehnt jede nicht eindeutige Anfrage ab.
+- Grenzen: Kopf 8 KB und 50 Zeilen, Inhalt 64 KB (Sicherung 300 KB), 15 s bis die Anfrage da ist, 60 s insgesamt, vier
+  Verbindungen zugleich (die fünfte bekommt 503). Die Firmware hat zehn Sockets, das übrige Programm braucht bis zu sechs.
+  Reserviert sind sie nicht: Wer im Heimnetz pausenlos Verbindungen öffnet, kann Abrufe scheitern lassen, solange er das tut.
+- Nur IPv4.
+- `aufspielen.py` kennzeichnet `einstellungen.html` mit `data-geraet="esp32"`: danach richten sich die Hilfetexte.
+- Passwort: PBKDF2 (`geraet/passwort.py`) statt scrypt. **`RUNDEN` am echten Board auf 1 bis 2 s einstellen, bevor jemand ein
+  Passwort setzt**; eine spätere Änderung macht das Passwort ungültig.
+- Sicherung (`geraet/sicherung.py`): herunterladen und einspielen auf der Seite „Sicherung“, nie mit Geheimnissen. Eine andere
+  Worker-Adresse in der Datei wird nicht übernommen (ändern: Seite „Verbindungen“, mit Passwort), die Zähler der
+  Gratis-Dienste gehen im laufenden Zeitraum nie zurück.
+- Die Seite „Status“ zeigt die letzten 50 Zeilen des Protokolls.
 
 ## Übersetzen
 
@@ -47,6 +63,9 @@ Die Tests rechnen die Sollwerte mit CPython (Pakete aus `../pi/requirements-dev.
 MicroPython (WebAssembly, ohne dessen eingebaute Python-Bibliotheken). Ohne Node oder das Paket werden die
 Vergleiche übersprungen, mit Grund.
 
+`tests/uebersetzt.py` lädt die Übersetzung in CPython: Damit laufen die Tests der Einstellungsseite vom Pi unverändert gegen den
+Webserver des ESP32 (`test_webserver_pi.py`). Mit Chromium: `python -m pytest -m browser`.
+
 Was diese Umgebung nicht zeigt: Der ESP32 rechnet Kommazahlen nur 32 Bit genau, sie hier 64 Bit. Manches
 eingebaute Modul kann sich auf der Firmware anders verhalten.
 
@@ -61,6 +80,8 @@ Lauf zugleich. `-s` zeigt Zeiten und Speicher.
 
 - `test_dauerlauf.py`: das fertige Abbild startet von selbst und spricht mit nachgebauten Diensten; die Leitung fällt dreimal
   aus, Dienste liefern Fehler. `ESP32_DAUER_MIN=30` für den langen Lauf (Standard 4), `ESP32_PROTOKOLL=datei` schreibt alles mit.
+- `test_seite_chip.py`: Passwort, Anmelden, Einstellungen, Sicherung und Neustart wie von einem Handy aus, dabei alle 5 s ein
+  Alexa-Befehl.
 - `test_stromausfall.py`: 20-mal Strom weg mitten im Speichern.
 
 ## Netz (`geraet/netz.py`)

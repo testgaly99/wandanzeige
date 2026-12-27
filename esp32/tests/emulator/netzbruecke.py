@@ -1,7 +1,8 @@
 """PPP-Gegenstelle für den Emulator: verbindet dessen zweite serielle Leitung mit Testservern auf diesem Rechner.
 
 Nur 127.0.0.1 ist erreichbar: die Adresse 10.64.64.64 (gleicher Port) und Namen aus `ziele`. DNS und Uhrzeit (NTP)
-beantwortet die Brücke selbst. `sperre = True` legt die Leitung still, wie ein ausgefallenes WLAN.
+beantwortet die Brücke selbst. `horche(lokal, port)` öffnet den umgekehrten Weg: 127.0.0.1:lokal führt zum Anschluss
+`port` des Chips, der als Gegenstelle 10.64.64.64 sieht. `sperre = True` legt die Leitung still, wie ein ausgefallenes WLAN.
 """
 import asyncio
 import struct
@@ -35,12 +36,12 @@ def summe(daten):
 
 
 class Fluss:
-    """Eine TCP-Verbindung des Chips."""
+    """Eine TCP-Verbindung mit dem Chip."""
 
     def __init__(self, ip, sp, dp, ack, fenster):
         self.ip, self.sp, self.dp, self.ack, self.fenster = ip, sp, dp, ack, fenster
         self.seq, self.bestaetigt, self.unterwegs = 1000, 1001, bytearray()
-        self.gesendet, self.w, self.aufgabe, self.neu = time.time(), None, None, asyncio.Event()
+        self.gesendet, self.w, self.aufgabe, self.neu, self.offen = time.time(), None, None, asyncio.Event(), asyncio.Event()
 
 
 class Bruecke:
@@ -48,6 +49,7 @@ class Bruecke:
         self.port, self.ziele = port, ziele  # Name -> Port auf 127.0.0.1
         self.namen, self.fluesse, self.log = {}, {}, []
         self.gefragt = self.sperre = False
+        self.horcher, self.naechster = [], 40000
         self.bytes = self.versatz = 0  # versatz: Sekunden, um die die gemeldete Uhrzeit vorgeht
 
     async def start(self):
@@ -62,6 +64,8 @@ class Bruecke:
     def ende(self):
         for a in self.aufgaben:
             a.cancel()
+        for h in self.horcher:
+            h.close()
         for k in list(self.fluesse):
             self._weg(k)
         self.w.close()
@@ -195,7 +199,11 @@ class Bruecke:
         if flaggen & RST:
             self._weg(key)
         elif flaggen & SYN:
-            if f is None:
+            if f is not None and flaggen & ACK and not f.offen.is_set():  # der Chip nimmt eine Verbindung vom PC an
+                f.ack, f.fenster, f.bestaetigt = seq + 1, fenster, ack
+                self._segment(f, ACK)
+                f.offen.set()
+            elif f is None:
                 f = self.fluesse[key] = Fluss(ip, sp, dp, seq + 1, fenster)
                 f.aufgabe = asyncio.ensure_future(self._verbinde(key, f))
         elif f is None:
@@ -233,6 +241,30 @@ class Bruecke:
         self.log.append(f"verbunden {name}:{f.dp}")
         self._segment(f, SYN | ACK, optionen=struct.pack(">BBH", 2, 4, 1400))
         f.seq += 1
+        await self._pumpe(key, f, r, name)
+
+    async def horche(self, lokal, port):
+        async def kunde(r, w):
+            self.naechster += 1
+            key = PC, port, self.naechster
+            f = self.fluesse[key] = Fluss(PC, port, self.naechster, 0, 5000)
+            f.w, f.aufgabe = w, asyncio.current_task()
+            self._segment(f, SYN, optionen=struct.pack(">BBH", 2, 4, 1400))
+            f.seq += 1
+            try:
+                await asyncio.wait_for(f.offen.wait(), 30)
+                await self._pumpe(key, f, r, "Handy")
+                await asyncio.sleep(1)
+            except asyncio.TimeoutError:
+                self.log.append(f"Chip nimmt nicht an: {port}")
+            except asyncio.CancelledError:  # vom Chip abgelehnt oder Ende des Tests
+                pass
+            finally:
+                self._weg(key)
+        self.horcher.append(await asyncio.start_server(kunde, "127.0.0.1", lokal))
+
+    async def _pumpe(self, key, f, r, name):
+        """Alles, was vom PC kommt, zum Chip."""
         try:
             while d := await r.read(1360):
                 while len(f.unterwegs) + len(d) > min(f.fenster, 5000):

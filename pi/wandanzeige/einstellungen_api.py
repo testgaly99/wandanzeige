@@ -15,8 +15,6 @@ from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
 
-import qrcode
-import qrcode.image.svg
 from aiohttp import web
 from yarl import URL
 
@@ -55,7 +53,13 @@ def passwort_hash(pw: str, salz: bytes) -> bytes:
     return hashlib.scrypt(unicodedata.normalize("NFC", pw).encode(), salt=salz, n=2 ** 14, r=8, p=1)
 
 
+async def _hash(pw: str, salz: bytes) -> bytes:
+    """Am Pi ohne Unterbrechung; der ESP32 rechnet hier in Schritten, dazwischen laufen andere Anfragen."""
+    return passwort_hash(pw, salz)
+
+
 def qr_svg(url: str) -> str:
+    import qrcode.image.svg  # erst hier: der ESP32 hat das Paket nicht und ersetzt diese Funktion
     # weißer Grund: auf der dunklen Anzeige sonst nicht lesbar
     return qrcode.make(url, image_factory=qrcode.image.svg.SvgPathFillImage).to_string(encoding="unicode")
 
@@ -120,6 +124,21 @@ def _gueltiges_passwort(pw) -> str:
     return pw
 
 
+def _brauchbare_worker_url(url):
+    """Leer oder eine Adresse, mit der die Brücke etwas anfangen kann. Steht nicht in `einstellungen.pruefe`: dort würde
+    ein alter Wert beim Laden alle Einstellungen auf den Anfang setzen."""
+    from .bruecke import pruefe_url  # erst hier: bruecke baut auf diesem Modul auf
+    if url == "":
+        return
+    try:
+        pruefe_url(url)
+        gut = URL(url).host and url.isprintable() and " " not in url and "@" not in url
+    except (ValueError, TypeError, AttributeError):  # auch kein Text
+        gut = False
+    if not gut:
+        raise _nein(web.HTTPBadRequest, "worker_url: Die Adresse muss mit wss:// beginnen, zum Beispiel wss://name.beispiel.workers.dev/pi")
+
+
 def sitzungspruefer(geheim_pfad, uhr) -> Callable[[web.Request], bool]:
     """Sitzungsprüfung für die Anzeige (server.erstelle_app). Liest den Passwort-Hash bei jedem Aufruf neu, damit ein
     neues Passwort sofort gilt. Jeder Fehler heißt „nicht angemeldet“: wirft nie und loggt nichts."""
@@ -132,8 +151,10 @@ def sitzungspruefer(geheim_pfad, uhr) -> Callable[[web.Request], bool]:
     return gueltig
 
 
-def routen(kern, pfade, uhr) -> list[web.RouteDef]:
-    """pfade: {"geheimnisse": Pfad zu geheimnisse.json, "web": Ordner mit einstellungen.*}; uhr() -> Berlin-Zeit."""
+def routen(kern, pfade, uhr, geraet=None) -> list[web.RouteDef]:
+    """pfade: {"geheimnisse": Pfad zu geheimnisse.json, "web": Ordner mit einstellungen.*}; uhr() -> Berlin-Zeit.
+    geraet (nur ESP32): .status() ergänzt /api/status, .routen(schutz) bringt eigene Adressen mit, .gespeichert() läuft
+    nach dem Speichern von Einstellungen."""
     web_ordner, geheim_pfad = Path(pfade["web"]), pfade["geheimnisse"]
     fehlversuche = []  # Unix-Sekunden der Fehlversuche (Anmelden und Einmal-Code zusammen)
 
@@ -176,9 +197,7 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
                      httponly=True, samesite="Strict")
         return r
 
-    def setze_passwort(pw) -> bytes:
-        salz = secrets.token_bytes(16)
-        h = passwort_hash(pw, salz)
+    def setze_passwort(h: bytes, salz: bytes) -> bytes:
         g = geheim()
         g.update(passwort_hash=h.hex(), passwort_salz=salz.hex())
         einstellungen.speichere_geheimnisse(geheim_pfad, g)
@@ -190,7 +209,8 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
             raise _nein(web.HTTPTooManyRequests, "Zu viele Fehlversuche. Bitte eine Minute warten.")
 
     # Ab hier kein await zwischen Prüfen und Schreiben: Sperre und Passwort-Datei bleiben ohne Wettlauf.
-    # scrypt läuft darum im Ereignis-Takt (kurz, und nach 5 Fehlversuchen pro Minute gar nicht mehr).
+    # `_hash` darf unterbrechen (ESP32): Darum steht der Versuch schon vorher in `fehlversuche`, und was davor geprüft
+    # wurde, wird danach noch einmal geprüft. scrypt am Pi läuft im Ereignis-Takt (kurz, nach 5 Fehlversuchen gar nicht).
 
     async def passwort_setzen(request):
         # DNS-Rebinding: Ein fremder Name, der auf den Pi zeigt, besteht Origin == Host. Er kann aber
@@ -200,29 +220,40 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
         except ValueError:  # z. B. Port ist keine Zahl
             h = ""
         if not (h.endswith(".local") or ist_heimnetz(h)):
-            raise _nein(web.HTTPForbidden, "Ersteinrichtung bitte über die Heimnetz-Adresse des Pi (wandanzeige.local oder die IP aus hostname -I).")
+            raise _nein(web.HTTPForbidden, "Zum Einrichten bitte die Adresse wandanzeige.local oder die IP-Adresse der Wandanzeige verwenden (sie steht in der Geräteliste deines Routers).")
         pw = (await _json(request)).get("passwort")
-        if geheim().get("passwort_hash"):
-            raise _nein(web.HTTPForbidden, "Das Passwort ist schon gesetzt.")
-        return angemeldet(setze_passwort(_gueltiges_passwort(pw)), uhr())
 
-    def pruefe_passwort(pw, jetzt) -> bytes:
+        def noch_keins():
+            if geheim().get("passwort_hash"):
+                raise _nein(web.HTTPForbidden, "Das Passwort ist schon gesetzt.")
+
+        noch_keins()
+        salz = secrets.token_bytes(16)
+        h = await _hash(_gueltiges_passwort(pw), salz)
+        noch_keins()
+        return angemeldet(setze_passwort(h, salz), uhr())
+
+    async def pruefe_passwort(pw, jetzt) -> bytes:
         """Gemeinsame Prüfung für Anmelden und worker_url: Sperre, Vergleich, Fehlversuch zählen."""
         pruefe_sperre(jetzt.timestamp())
         g = geheim()
         if not g.get("passwort_hash"):
             raise _nein(web.HTTPForbidden, "Es ist noch kein Passwort gesetzt.")
         soll = bytes.fromhex(g["passwort_hash"])
+        versuch = jetzt.timestamp()
+        fehlversuche.append(versuch)
         if not (isinstance(pw, str) and len(pw) <= PASSWORT_MAX and
-                hmac.compare_digest(passwort_hash(pw, bytes.fromhex(g["passwort_salz"])), soll)):
-            fehlversuche.append(jetzt.timestamp())
+                hmac.compare_digest(await _hash(pw, bytes.fromhex(g["passwort_salz"])), soll)
+                and geheim().get("passwort_hash") == g["passwort_hash"]):  # inzwischen geändert: das alte gilt nicht mehr
             raise _nein(web.HTTPForbidden, "Falsches Passwort.")
+        if versuch in fehlversuche:
+            fehlversuche.remove(versuch)
         return soll
 
     async def anmelden(request):
         pw = (await _json(request)).get("passwort")
         jetzt = uhr()
-        return angemeldet(pruefe_passwort(pw, jetzt), jetzt)
+        return angemeldet(await pruefe_passwort(pw, jetzt), jetzt)
 
     async def passwort_neu(request):
         daten = await _json(request)
@@ -232,7 +263,8 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
         if not kern.einmal_code.einloesen(daten.get("code"), jetzt):
             fehlversuche.append(jetzt.timestamp())
             raise _nein(web.HTTPForbidden, "Der Code stimmt nicht oder ist abgelaufen.")
-        return angemeldet(setze_passwort(pw), jetzt)
+        salz = secrets.token_bytes(16)
+        return angemeldet(setze_passwort(await _hash(pw, salz), salz), jetzt)
 
     async def einstellungen_lesen(request):
         g = geheim()
@@ -248,12 +280,16 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
         if "worker_url" in teil:  # sonst ließe sich mit einer gestohlenen Sitzung der Pi-Schlüssel umleiten
             if pw is None:
                 raise _nein(web.HTTPForbidden, "Für die Worker-Adresse bitte das Passwort mitschicken.")
-            pruefe_passwort(pw, uhr())
+            _brauchbare_worker_url(teil["worker_url"])
+            await pruefe_passwort(pw, uhr())
         try:
             einstellungen.pruefe(teil)
-            return web.json_response(await kern.speichere_einstellungen(teil))
+            neu = await kern.speichere_einstellungen(teil)
         except ValueError as x:
             raise _nein(web.HTTPBadRequest, str(x))
+        if geraet:
+            await geraet.gespeichert()
+        return web.json_response(neu)
 
     async def geheimnis(request):
         name = request.match_info["name"]
@@ -280,7 +316,8 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
     async def status(request):
         # pausen: nur heutige und künftige (der Kern räumt Abgelaufenes nie ab); laufende Pause (V6-Zustand des Kerns); hinweise: sichtbarer Rückfall beim Laden der Einstellungen
         return web.json_response({**kern.status(uhr()), "pausen": {k: v for k, v in getattr(kern, "pausen", {}).items() if v >= uhr().date().isoformat()},
-                                  "hinweise": [einstellungen.rueckfall_hinweis] if einstellungen.rueckfall_hinweis else []})
+                                  "hinweise": [einstellungen.rueckfall_hinweis] if einstellungen.rueckfall_hinweis else [],
+                                  **(geraet.status() if geraet else {})})
 
     def datei(name):
         async def liefern(request):
@@ -297,4 +334,5 @@ def routen(kern, pfade, uhr) -> list[web.RouteDef]:
         web.post("/api/geheimnis/{name}", schutz(geheimnis)),
         web.get("/api/ortssuche", schutz(ortssuche)),
         web.get("/api/status", schutz(status)),
+        *(geraet.routen(schutz) if geraet else []),
     ]

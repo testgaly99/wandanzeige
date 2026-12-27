@@ -23,7 +23,11 @@ function h(tag, attr = {}, ...kinder) {
 }
 const neueId = p => `${p}-${++zaehler}`;
 const kopie = x => JSON.parse(JSON.stringify(x));
-const gleich = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// die Reihenfolge der Schlüssel zählt nicht: der ESP32 liefert sie beliebig
+const geordnet = (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
+const gleich = (a, b) => JSON.stringify(a, geordnet) === JSON.stringify(b, geordnet);
+const AM_ESP32 = document.documentElement.dataset.geraet === "esp32"; // so kennzeichnet aufspielen.py die Seite; gilt auch vor der Anmeldung
+const PORT = location.port ? `:${location.port}` : "";
 const zahlOderNull = t => (t.trim() === "" ? null : Number(t));
 
 async function api(pfad, methode = "GET", body) {
@@ -323,6 +327,12 @@ function seiteVerbindungen(z) {
   const ziele = [...new Set([...z.ziele_gesehen, ...e.ziele_ausblenden])].sort()
     .map(n => [n, schalter(n, e.ziele_ausblenden.includes(n))]);
   const zieleTitel = neueId("ziele");
+  const worker = h("input", { type: "text", inputMode: "url", value: e.worker_url, autocomplete: "off", spellcheck: "false" });
+  const workerPw = h("input", { type: "password", autocomplete: "new-password" }); // nie vorbelegt, nach dem Speichern neu gezeichnet
+  const workerNeu = () => worker.value.trim() !== e.worker_url.trim();
+  const workerPwFeld = feld("worker_passwort", "Dein Passwort für diese Seite", workerPw, "Nur zum Ändern dieser Adresse, zur Sicherheit: Es ist das Passwort, mit dem du dich hier anmeldest.");
+  workerPwFeld.hidden = true;
+  worker.addEventListener("input", () => { workerPwFeld.hidden = !workerNeu(); });
   return {
     knoten: h("div", {},
       h("div", { className: "feld", "data-feld": "heimat" },
@@ -343,12 +353,18 @@ function seiteVerbindungen(z) {
         h("div", { className: "fehler", role: "alert" })),
       geheimFeld("db_client_id", "Kennung für die Zug-Abfahrten (Client-ID)", z, "Die Client-ID ist wie ein Benutzername, den dir die Bahn für den Abruf der Zug-Abfahrten gibt. Du bekommst sie im DB API Marketplace (die Anmeldeseite der Bahn für Entwickler)."),
       geheimFeld("db_api_key", "Schlüssel für die Zug-Abfahrten (API-Key)", z, "Der API-Key ist wie ein Passwort zur Client-ID und kommt aus derselben Anmeldeseite der Bahn für Entwickler."),
-      geheimFeld("pi_schluessel", "Schlüssel für die Alexa-Verbindung", z, "Der Pi-Schlüssel ist ein Geheimwort, mit dem sich deine Wandanzeige bei Alexa ausweist. Es muss im Cloudflare-Worker (ein kostenloser Vermittler im Internet zwischen Alexa und der Wandanzeige) genauso eingetragen sein.")),
-    werte: () => ({
-      heimat, openboards_station: station.value.trim(),
-      abfahrten_quellen: { zug: zug.value, bus: bus.value },
-      wetter: wetter.eingabe.checked, ziele_ausblenden: ziele.filter(([, s]) => s.eingabe.checked).map(([n]) => n),
-    }),
+      feld("worker_url", "Adresse der Alexa-Verbindung (Worker)", worker, "Diese Internet-Adresse verbindet deine Wandanzeige mit Alexa. Du bekommst sie beim Einrichten der Alexa-Verbindung; sie beginnt mit wss://."),
+      workerPwFeld,
+      geheimFeld("pi_schluessel", "Schlüssel für die Alexa-Verbindung", z, "Der Schlüssel ist ein Geheimwort, mit dem sich deine Wandanzeige bei Alexa ausweist. Es muss im Cloudflare-Worker (ein kostenloser Vermittler im Internet zwischen Alexa und der Wandanzeige) genauso eingetragen sein.")),
+    werte: () => {
+      if (workerNeu() && !workerPw.value) throw { key: "worker_passwort", text: "Bitte gib hier dein Passwort ein, um die Adresse zu ändern." };
+      return {
+        heimat, openboards_station: station.value.trim(),
+        abfahrten_quellen: { zug: zug.value, bus: bus.value },
+        wetter: wetter.eingabe.checked, ziele_ausblenden: ziele.filter(([, s]) => s.eingabe.checked).map(([n]) => n),
+        ...(workerNeu() ? { worker_url: worker.value.trim(), passwort: workerPw.value } : {}),
+      };
+    },
   };
 }
 
@@ -416,14 +432,42 @@ function statusZeile(ok, text, ruht) {
   return h("li", { "data-ok": ok && ruht ? "ruht" : String(ok) }, h("span", { className: "ok-aus", text: marke }), " – ", text);
 }
 
+const SICHERT = "Passwörter und Zugangsschlüssel werden nie gesichert, die gibst du nach einer Wiederherstellung neu ein.";
+
+function sicherungAlsDatei() {
+  const id = neueId("datei");
+  const datei = h("input", { type: "file", id, accept: ".json,application/json" });
+  const fehler = h("div", { className: "fehler", role: "alert" });
+  const meldung = h("div", { className: "meldung", role: "status" });
+  async function einspielen() {
+    fehler.textContent = meldung.textContent = "";
+    if (!datei.files.length) { fehler.textContent = "Bitte wähle zuerst eine Datei aus."; return; }
+    let inhalt;
+    try { inhalt = JSON.parse(await datei.files[0].text()); } catch { fehler.textContent = "Das ist keine Sicherung der Wandanzeige."; return; }
+    if (!confirm("Alle Einstellungen werden durch die aus der Datei ersetzt. Einspielen?")) return;
+    try {
+      const antwort = await api("/api/sicherung", "POST", inhalt);
+      zustand = await api("/api/einstellungen");
+      meldung.textContent = ["Eingespielt.", ...antwort.hinweise].join(" ");
+    } catch (x) { if (!sitzungAbgelaufen(x)) fehler.textContent = x.text; }
+  }
+  return [
+    h("p", { text: `Gesichert werden deine Einstellungen und der aktuelle Stand, in einer Datei auf deinem Gerät. ${SICHERT}` }),
+    h("p", {}, h("a", { className: "knopf", href: "/api/sicherung", download: "wandanzeige-sicherung.json", text: "Sicherung herunterladen" })),
+    h("h3", { text: "Sicherung einspielen" }),
+    h("div", { className: "feld" }, h("label", { for: id, text: "Sicherungsdatei" }), datei),
+    h("button", { type: "button", text: "Einspielen", on: { click: einspielen } }), fehler, meldung];
+}
+
 async function fuelleStatus(box, teil) {
   let s;
   try { s = await api("/api/status"); } catch (x) { if (sitzungAbgelaufen(x)) return; box.replaceChildren(h("p", { className: "fehler", role: "alert", text: x.text })); return; }
+  if (teil === "sicherung" && s.sicherung_als_datei) { box.replaceChildren(...sicherungAlsDatei()); return; }
   if (teil === "sicherung") {
     box.replaceChildren(
       h("p", { "data-sicherung": "" }, `Letzte Sicherung: ${zeitText(s.sicherung && s.sicherung.letzte)}`),
       h("ul", { className: "treffer" }, statusZeile(!!(s.sicherung && s.sicherung.ok), s.sicherung && s.sicherung.ok ? "Die letzte Sicherung hat geklappt." : "Die letzte Sicherung hat nicht geklappt.")),
-      h("p", { text: "Gesichert werden deine Einstellungen. Passwörter und Zugangsschlüssel werden nie gesichert, die gibst du nach einer Wiederherstellung neu ein." }));
+      h("p", { text: `Gesichert werden deine Einstellungen. ${SICHERT}` }));
     return;
   }
   const pause = s.pausen || {};
@@ -441,7 +485,8 @@ async function fuelleStatus(box, teil) {
       `${KONTINGENT_NAMEN[k.name] || k.name}: ${k.stand} von ${k.grenze} (Pause ab ${k.stopp_bei})`))),
     h("h3", { text: "Alexa-Verbindung" }),
     h("ul", { className: "treffer" }, statusZeile(!!s.bruecke.verbunden,
-      s.bruecke.verbunden ? `verbunden seit ${zeitText(s.bruecke.seit)}` : "nicht verbunden")));
+      s.bruecke.verbunden ? `verbunden seit ${zeitText(s.bruecke.seit)}` : "nicht verbunden")),
+    ...(s.protokoll ? [h("h3", { text: "Protokoll" }), h("pre", { text: s.protokoll.join("\n") })] : []));
 }
 
 function seiteStatus(teil) {
@@ -455,9 +500,10 @@ function seiteHilfe() {
     h("h3", { text: "Datei mit Passwort und Zugangsdaten beschädigt" }),
     h("p", { text: "Wenn die Seite meldet, dass die Datei mit Passwort und Zugangsdaten beschädigt ist, kannst du dich nicht mehr anmelden. Deine Einstellungen sind davon nicht betroffen. Lässt sich die Datei noch lesen, legt die Wandanzeige zur Sicherheit eine Kopie daneben ab; die Datei selbst bleibt unverändert. Ein neues Passwort kannst du erst festlegen, wenn sie beiseitegeräumt ist." }),
     h("ol", {},
+      ...(AM_ESP32 ? [h("li", { text: "Schließe das Gerät an den Laptop an und lass Claude es neu aufspielen. Deine Einstellungen bleiben erhalten. Du brauchst danach ein neues Passwort:" })] : [
       h("li", { text: "Die beschädigte Datei muss einmal beiseitegeräumt werden. Das geht nur am Pi selbst: per SSH (Fernzugriff auf die Befehlszeile des Pi) oder mit einer Tastatur am Pi; der Befehl steht in der Anleitung WIEDERHERSTELLEN." }),
-      h("li", { text: "Starte die Wandanzeige neu (Strom kurz trennen). Der Hinweis verschwindet." }),
-      h("li", { text: "Finde zuerst die IP-Adresse (Netzwerk-Adresse) des Pi heraus: am Pi mit dem Befehl hostname -I oder in der Geräteliste deines Routers. Öffne dann am Handy oder PC im Browser http://<IP-Adresse>:8080/einstellungen, tippe auf „Zum ersten Mal hier? Passwort festlegen“ und lege ein neues Passwort fest. Ist der Pixoo eingerichtet und braucht er keinen Token, zeigt er zusätzlich einen QR-Code, der zur selben Seite führt." }),
+      h("li", { text: "Starte die Wandanzeige neu (Strom kurz trennen). Der Hinweis verschwindet." })]),
+      h("li", { text: `Finde zuerst die IP-Adresse (Netzwerk-Adresse) der Wandanzeige heraus: Sie steht in der Geräteliste deines Routers. Öffne dann am Handy oder PC im Browser http://<IP-Adresse>${PORT}/einstellungen, tippe auf „Zum ersten Mal hier? Passwort festlegen“ und lege ein neues Passwort fest. Ist der Pixoo eingerichtet und braucht er keinen Token, zeigt er zusätzlich einen QR-Code, der zur selben Seite führt.` }),
       h("li", { text: "Trage danach die Schlüssel neu ein: auf der Seite „Verbindungen“ den Schlüssel für die Alexa-Verbindung (hast du ihn nicht mehr, einen neuen erzeugen und denselben Wert im Worker hinterlegen, siehe Anleitung WIEDERHERSTELLEN) und die Zugangsdaten für die Zug-Abfahrten, dazu die Zugangsdaten auf den Seiten Warnungen, Kalender und To-dos und, falls nötig, den Token des Pixoo. Ohne den Schlüssel für die Alexa-Verbindung bleibt Alexa stumm." }))) };
 }
 
@@ -521,7 +567,8 @@ async function speichern(form, seite) {
       i.value = "";
     }
   } catch (x) {
-    if (!sitzungAbgelaufen(x)) fehlerZeigen(form, x.text, aktuell);
+    const amPasswort = !aktuell && "passwort" in teil && (x.status === 403 || x.status === 429);
+    if (!sitzungAbgelaufen(x)) fehlerZeigen(form, x.text, amPasswort ? "worker_passwort" : aktuell);
     return;
   }
   naechsteMeldung = "Gespeichert.";
@@ -588,7 +635,7 @@ function zeigeLogin(hinweis) {
         zeile("pw", "Passwort", pw), h("button", { type: "submit", className: "haupt", text: "Anmelden" })),
       h("details", {}, h("summary", { text: "Zum ersten Mal hier? Passwort festlegen" }),
         h("form", { novalidate: true, on: { submit: e => { e.preventDefault(); los("/api/passwort-setzen", { passwort: neuPw.value }); } } },
-          h("p", { text: "Mindestens 8 Zeichen. Öffne diese Seite dafür über die IP-Adresse des Pi (am Pi mit hostname -I, sonst im Router nachsehen) oder über den QR-Code auf der Anzeige, falls einer erscheint." }),
+          h("p", { text: `Mindestens 8 Zeichen. Öffne diese Seite dafür über http://wandanzeige.local${PORT}/einstellungen, über die IP-Adresse der Wandanzeige (sie steht in der Geräteliste deines Routers) oder über den QR-Code auf der Anzeige, falls einer erscheint.` }),
           zeile("neu-pw", "Neues Passwort", neuPw), h("button", { type: "submit", text: "Passwort festlegen" }))),
       h("details", {}, h("summary", { text: "Passwort vergessen? Mit Code vom Bildschirm" }),
         h("form", { novalidate: true, on: { submit: e => { e.preventDefault(); los("/api/passwort-neu", { code: code.value.trim(), passwort: codePw.value }); } } },

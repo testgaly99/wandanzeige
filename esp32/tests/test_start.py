@@ -288,6 +288,9 @@ class Leitung:
     def isconnected(self):
         return self.verbunden and self.da
 
+    def ifconfig(self):
+        return "192.168.1.77", "255.255.255.0", "192.168.1.1", "192.168.1.1"
+
     def disconnect(self):
         self.rufe.append("disconnect")
         raise OSError("Wifi Not Started")
@@ -382,13 +385,14 @@ def test_streikender_funkchip_zaehlt_als_kein_netz(tmp_path, monkeypatch, caplog
 
 
 def test_schon_das_anlegen_des_wlans_darf_scheitern(tmp_path, monkeypatch, caplog):
-    l, streik = Leitung(), [True]
+    l, streik, namen = Leitung(), [True], []
 
     def funk(art):
+        assert namen[-1] == "wandanzeige"  # vor dem Einschalten, sonst gilt er nicht
         if streik[0]:
             raise RuntimeError("test-pass")
         return l
-    monkeypatch.setitem(sys.modules, "network", types.SimpleNamespace(WLAN=funk, STA_IF=0))
+    monkeypatch.setitem(sys.modules, "network", types.SimpleNamespace(WLAN=funk, STA_IF=0, hostname=namen.append))
 
     def je_minute(n):
         streik[0] = n < 5
@@ -497,3 +501,74 @@ def test_wlan_zehn_minuten_weg_und_alles_kommt_ohne_neustart_zurueck(tmp_path, t
             assert lauf.kern is k and not any(a.done() for a in lauf.aufgaben)
         await runner.cleanup()
     asyncio.run(ablauf())
+
+
+# --- Webserver -----------------------------------------------------------------------------------------
+def test_adresse_nur_mit_verbindung(tmp_path):
+    l = Leitung()
+    w = wlan.Wlan(zugang(tmp_path), l)
+    with pytest.raises(OSError):
+        w.adresse()
+    l.verbunden = True
+    assert w.adresse() == "192.168.1.77"
+
+
+def test_programmstart_mit_echter_seite_und_sitzung(tmp_path, monkeypatch):
+    """Wie los() es zusammensetzt, mit den echten Seiten: Passwort setzen, Sitzung gilt für beide Teile, Name der Aufgabe."""
+    import socket
+
+    from aiohttp import ClientSession, CookieJar
+
+    import aufspielen
+    import uebersetzt
+    chip = uebersetzt._eigene
+    monkeypatch.setattr(chip["wandanzeige.server"], "nur_lokal", lambda remote: False)  # der Test kommt von 127.0.0.1
+    monkeypatch.setattr(chip["geraet.passwort"], "RUNDEN", 50)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    async def ablauf():
+        m, d = chip["geraet.main"], chip["wandanzeige.demo"]
+        lauf = m.starte(tmp_path, None, lambda: START, quellen=d.DemoQuellen(lambda: START), takt_s=0.01,
+                        ausgaenge=chip["wandanzeige.ausgaenge"].Attrappe(), pixoo=chip["wandanzeige.pixoo"].PixooAttrappe(),
+                        einstellungen_url=lambda: "http://192.168.1.77/einstellungen")
+        lauf.kern.uhr_gestellt = True
+        seite = m.webseite(lauf.kern, lambda: START, aufspielen.WEB)
+        lauf.neben("Webserver", lambda: m.webserver.halte(seite, "127.0.0.1", port))
+        basis = f"http://127.0.0.1:{port}"
+        try:
+            await warte(lambda: lauf.kern.qr)  # frisches Gerät: die Tafel zeigt den Weg zur Seite
+            assert lauf.kern.qr["url"] == "http://192.168.1.77/einstellungen" and lauf.kern.qr["svg"].startswith("<svg")
+            async with ClientSession(cookie_jar=CookieJar(unsafe=True)) as c:
+                async def hole(pfad):
+                    async with c.get(basis + pfad, allow_redirects=False) as r:
+                        return r.status, await r.read()
+                assert (await hole("/anzeige"))[0] == 302 and (await hole("/api/zustand"))[0] == 403
+                for name in ("einstellungen.js", "einstellungen.css", "einstellungen.webmanifest"):
+                    assert await hole("/" + name) == (200, (aufspielen.WEB / name).read_bytes())
+                async with c.post(basis + "/api/passwort-setzen", json={"passwort": "test-passwort-123"}, headers={"Origin": basis}) as r:
+                    assert r.status == 204
+                assert (await hole("/anzeige"))[0] == 200 == (await hole("/api/zustand"))[0]
+                assert (await hole("/schriften/Inter.ttf"))[1] == (aufspielen.WEB / "schriften" / "Inter.ttf").read_bytes()
+                n = lauf.takte
+                await warte(lambda: lauf.takte > n + 1)
+                assert lauf.kern.overlay is None  # das Passwort steht: der QR-Code verschwindet
+        finally:
+            await lauf.beende()
+    with uebersetzt.an_stelle_von_pi():
+        asyncio.run(ablauf())
+
+
+def test_ruhebild_und_ansicht_sind_unterscheidbar():
+    """Darauf stützen sich die Zeitmessungen im Emulator."""
+    from test_dauerlauf import ist_ruhebild
+    from wandanzeige import pixoo_bild
+    k = demo.DrehbuchKern({**ein.STANDARD, **demo.demo_einstellungen(START)}, dict(demo.DEMO_GEHEIMNISSE), "gibt-es-nicht/zustand.json",
+                          demo.DemoQuellen(lambda: START), ausgaenge.Attrappe(), True, sitzung=object(), pixoo=PixooAttrappe())
+    arten = {}
+    for offen in (False, True):
+        k.abfahrten_offen = offen
+        daten = k.pixoo_daten(START)
+        arten[daten["ansicht"]] = {ist_ruhebild(pixoo_bild.als_base64(b)) for b in pixoo_bild.rendere_folge(daten, {})}
+    assert arten == {"DASHBOARD": {True}, "ABFAHRTEN": {False}} and not ist_ruhebild("")

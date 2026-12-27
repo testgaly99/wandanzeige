@@ -3,6 +3,9 @@
 ESP32_DAUER_MIN=30 python -m pytest -m emulator tests/emulator/test_dauerlauf.py -s     (Standard: 4 Minuten)
 """
 import asyncio
+import base64
+import concurrent.futures
+import http.client
 import json
 import os
 import re
@@ -24,6 +27,7 @@ from test_vergleich import beispiele
 from wandanzeige import demo, einstellungen as ein
 from wandanzeige.kern import KALENDER_TAGE
 from wandanzeige.modelle import BERLIN, UTC
+from wandanzeige.pixoo_bild import GRAU
 from wandanzeige.quellen import kalender
 
 pytestmark = pytest.mark.emulator
@@ -42,6 +46,11 @@ def verschoben(text, basis, jetzt):
     def neu(m):
         return (datetime.fromisoformat(m[0].replace("Z", "+00:00")) + d).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(Z|[+-]\d\d:\d\d)", neu, text)
+
+
+def ist_ruhebild(pic_data):
+    """Nur das Ruhebild hat in Zeile 34 quer durch einen grauen Strich."""
+    return base64.b64decode(pic_data)[34 * 64 * 3 + 3:35 * 64 * 3] == bytes(GRAU) * 63
 
 
 def grosser_kalender():
@@ -83,13 +92,19 @@ class Welt(Gegenstelle):
             try:
                 kopf = await r.readuntil(b"\r\n\r\n")
                 d = json.loads(await r.readexactly(int(kopf.lower().split(b"content-length: ")[1].split(b"\r")[0])))
-                self.pixoo_log.append((time.time(), d["Command"], d.get("PicOffset"), d.get("PicNum"), len(d.get("PicData", ""))))
+                bild = d.get("PicData", "")
+                self.pixoo_log.append((time.time(), d["Command"], d.get("PicOffset"), d.get("PicNum"), len(bild),
+                                       "Ruhebild" if ist_ruhebild(bild) else "Ansicht" if bild else ""))
                 w.write(PIXOO)
                 await w.drain()
             except (asyncio.IncompleteReadError, OSError):  # vom Chip abgebrochen
                 pass
             w.close()
         self.pixoo = await asyncio.start_server(pixoo, "127.0.0.1", PORT + 20)
+
+    def bilder_seit(self, t, art):
+        """Die Einzelbilder dieser Art ("Ruhebild" oder "Ansicht"), die seit t auf der Tafel ankamen."""
+        return [p for p in list(self.pixoo_log) if p[0] > t and p[1] == "Draw/SendHttpGif" and p[5] == art]
 
     async def _dienst(self, request):
         host, pfad = request.host.split(":")[0], request.path
@@ -116,13 +131,13 @@ class Welt(Gegenstelle):
             text = "{}"
         return web.Response(text=text, content_type="application/json")
 
-    async def alexa(self, bis, tot):
+    async def alexa(self, bis, tot, alle_s=ALLE_S):
         """Alle 20 s ein Befehl; liefert je Befehl [Zeit, Intent, Dauer oder None, in toter Zeit, Antwort]."""
         liste = self.liste
         n, naechster = 0, time.time() + 5
         while naechster < bis:
             await asyncio.sleep(max(0, naechster - time.time()))
-            naechster += ALLE_S
+            naechster += alle_s
             if tot() or self.ws is None or self.ws.closed:
                 continue
             intent, slots = BEFEHLE[n % len(BEFEHLE)]
@@ -144,6 +159,31 @@ class Welt(Gegenstelle):
                 return
             eintrag[3] = eintrag[3] or tot() or self.ws is not ws  # die Leitung starb unterwegs
             await asyncio.sleep(0.01)
+
+
+class Handy:
+    """Ruft die Einstellungsseite im Chip auf, wie ein Browser im Heimnetz."""
+
+    def __init__(self, welt):
+        self.sitzung, self.dauern = "", {}  # Adresse -> Sekunden je Abruf
+        welt.warte(welt.bruecke.horche(PORT + 40, 80))
+
+    def __call__(self, methode, pfad, daten=None, t=60):
+        """(Status, Inhalt); JSON gelesen."""
+        c, beginn = http.client.HTTPConnection("127.0.0.1", PORT + 40, timeout=t), time.time()
+        kopf = {"Host": "10.64.64.2", "Origin": "http://10.64.64.2", "Cookie": "sitzung=" + self.sitzung}
+        c.request(methode, pfad, None if daten is None else json.dumps(daten), kopf)
+        r = c.getresponse()
+        inhalt, keks = r.read(), r.getheader("Set-Cookie")
+        c.close()
+        self.dauern.setdefault(methode + " " + pfad, []).append(time.time() - beginn)
+        if keks:
+            self.sitzung = keks.split("=", 1)[1].split(";")[0]
+        return r.status, json.loads(inhalt) if "json" in (r.getheader("Content-Type") or "") and "manifest" not in pfad else inhalt
+
+    def zeiten(self):
+        return "\n".join("%-28s %3d-mal, Median %.2f s, längste %.2f s" % (p, len(d), statistics.median(d), max(d))
+                         for p, d in self.dauern.items())
 
 
 class Leser:
@@ -182,7 +222,7 @@ def welt(emu_zerts):  # noqa: F811
     w = Welt(emu_zerts)
     w.zerts = emu_zerts
     yield w
-    w.schleife.call_soon_threadsafe(w.schleife.stop)
+    w.ende()
 
 
 def abbild(flash, zerts, pi_schluessel=SCHLUESSEL):
@@ -212,7 +252,7 @@ def test_abbild_startet_von_selbst_und_haelt_durch(welt, tmp_path):
         los = time.time()
         ausfall = min(60, DAUER_S / 6)
         plan = [(los + DAUER_S * a, ausfall) for a in (0.2, 0.45, 0.7)]
-        gesperrt, zurueck = [False], []
+        gesperrt, zurueck, begonnen = [False], [], []
 
         def tot():
             """Von der toten Leitung an, bis das Postfach wieder vom Chip hört."""
@@ -225,6 +265,7 @@ def test_abbild_startet_von_selbst_und_haelt_durch(welt, tmp_path):
             for wann, dauer in plan:
                 await asyncio.sleep(wann - time.time())
                 gesperrt[0] = welt.bruecke.sperre = True
+                begonnen.append(time.time())
                 await asyncio.sleep(dauer)
                 welt.bruecke.sperre = False
                 t, n = time.time(), gehoert()
@@ -237,10 +278,30 @@ def test_abbild_startet_von_selbst_und_haelt_durch(welt, tmp_path):
             for wann, wert in ((0.3, 500), (0.38, None), (0.55, "kaputt"), (0.63, None)):
                 await asyncio.sleep(los + DAUER_S * wann - time.time())
                 welt.stoerung = wert
+
+        def seite():
+            """Alle 20 s ein Seitenabruf mit Anmeldung; liefert je Runde, ob alles stimmte, und ob die Leitung tot war."""
+            handy, runden, js = Handy(welt), [], (aufspielen.WEB / "einstellungen.js").read_bytes()
+            assert handy("POST", "/api/passwort-setzen", {"passwort": "test-passwort-123"})[0] == 204
+            naechster = time.time()
+            while naechster < los + DAUER_S:
+                time.sleep(max(0, naechster - time.time()))
+                naechster += ALLE_S
+                war_tot, bisher = tot(), len(begonnen)
+                try:
+                    gut = [handy("GET", "/einstellungen.js"), handy("POST", "/api/anmelden", {"passwort": "test-passwort-123"}),
+                           handy("GET", "/api/status")]
+                    gut = [a[0] for a in gut] == [200, 204, 200] and gut[0][1] == js and gut[2][1]["sicherung_als_datei"]
+                except (OSError, http.client.HTTPException) as x:
+                    gut = type(x).__name__
+                runden.append((gut, war_tot or len(begonnen) > bisher or tot() or welt.ws is None or welt.ws.closed))
+            return handy, runden
+        faden = concurrent.futures.ThreadPoolExecutor(1).submit(seite)
         neben = [asyncio.run_coroutine_threadsafe(c, welt.schleife) for c in (stoeren(), dienste())]
         liste = welt.warte(welt.alexa(los + DAUER_S, tot), DAUER_S + 120)
         for n in neben:
             n.result(1)
+        handy, runden = faden.result(120)
     finally:
         leser.ende = True
         leser.faden.join(5)
@@ -261,6 +322,7 @@ def test_abbild_startet_von_selbst_und_haelt_durch(welt, tmp_path):
         len(liste), len(liste) - len(lebend), statistics.median(dauern), max(dauern)))
     print("für Alexa zu spät (über 6 s, so lange wartet der Worker):", sum(d > 6 for d in dauern))  # bindend ist das Board
     print([(x[1], x[2] and round(x[2], 1), x[3]) for x in liste])
+    print("Einstellungsseite:", runden, handy.zeiten(), sep="\n")
     print("nach dem Ausfall zurück nach", [round(z, 1) for z in zurueck], "s")
     for k in ("gc_frei", "intern", "block"):
         r = [w[k] for w in werte]
@@ -278,11 +340,13 @@ def test_abbild_startet_von_selbst_und_haelt_durch(welt, tmp_path):
     assert sum("Start (Grund" in z for z in text) == 1 and not any("Traceback" in z or "Guru" in z for z in text)
     assert [x for x in lebend if x[2] is None] == [] and len(dauern) >= DAUER_S / ALLE_S / 3
     assert len(zurueck) == 3 and max(zurueck) < 120
+    assert [r for r in runden if r[0] is not True and not r[1]] == [] and sum(r[0] is True for r in runden) >= DAUER_S / ALLE_S / 3
     soll = kalender.termine([("K", grosser_kalender().encode())], START.date(), KALENDER_TAGE)
     assert kal and {k["termine"] for k in kal} == {len(soll)} and not any(sum(k["ausgelassen"].values()) for k in kal)
     bilder = [p for p in welt.pixoo_log if p[1] == "Draw/SendHttpGif"]
     assert {p[4] for p in bilder} == {16384} and any(p[2] == 7 for p in bilder)  # auch ganze Bildfolgen
-    assert not any(g in z for z in text for g in (SCHLUESSEL, "test-pass", "demo-token", "demo-thema"))
+    assert {p[5] for p in bilder} == {"Ruhebild", "Ansicht"} and not any(p[3] > 1 for p in bilder if p[5] == "Ruhebild")
+    assert not any(g in z for z in text for g in (SCHLUESSEL, "test-pass", handy.sitzung, "demo-token", "demo-thema"))
     if len(werte) >= 20:  # kein Abwärtstrend: die letzten Minuten gegen die ersten nach dem Aufwärmen
         for k, spiel in (("gc_frei", 50000), ("intern", 10000)):
             r = [w[k] for w in werte]

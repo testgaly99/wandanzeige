@@ -25,6 +25,7 @@ BOARDS = {
     "s3": Board("ESP32_GENERIC_S3-SPIRAM_OCT-20260824-v1.29.0.bin",
                 "ab24eadfe3ef0e6ee38834d730e648def7cd82f3fa51ee0bbc59c29a6e1bd176", "esp32s3", 0, 16 * 1024 * 1024),
 }
+WEB = uebersetze.QUELLE.parent / "web"
 ANFANG, BLOCK = 0x200000, 4096  # hier beginnt das Dateisystem von MicroPython, es reicht bis zum Ende des Flash
 # .frozen enthält asyncio und ssl der Firmware, unsere Ersatzbibliotheken gehen vor
 MAIN = b"import sys; sys.path[:] = ['/app', '.frozen']; from geraet import main; main.los()\n"
@@ -78,11 +79,29 @@ def baue_abbild(firmware, dateien, board):
 
 
 def programm():
-    """{Pfad im ESP32: Inhalt}: frisch übersetzt, dazu die Zeile, die MicroPython nach dem Einschalten ausführt."""
+    """{Pfad im ESP32: Inhalt}: frisch übersetzt, die Webseite und die Zeile, die MicroPython nach dem Einschalten ausführt."""
     with tempfile.TemporaryDirectory() as bau:
         uebersetze.uebersetze(bau)
         aus = {"app/" + p.relative_to(bau).as_posix(): p.read_bytes() for p in Path(bau).rglob("*") if p.is_file()}
+    aus.update({"app/web/" + p.relative_to(WEB).as_posix(): p.read_bytes() for p in WEB.rglob("*") if p.is_file()})
+    html, marke = aus["app/web/einstellungen.html"], b'<html lang="de"'
+    if marke + b">" not in html:
+        raise ValueError("einstellungen.html: Anfang der Seite nicht gefunden")
+    aus["app/web/einstellungen.html"] = html.replace(marke + b">", marke + b' data-geraet="esp32">')  # für die Hilfetexte
     return {**aus, "main.py": MAIN}
+
+
+def lege_kaputte_beiseite(daten):
+    """Eine kaputte Datei mit Passwort und Zugangsdaten sperrt auf dem Board jede Anmeldung: unter anderem Namen behalten."""
+    name = "daten/geheimnisse.json"
+    try:
+        gut = name not in daten or isinstance(json.loads(daten[name]), dict)
+    except ValueError:
+        gut = False
+    if not gut:
+        daten[name + ".kaputt"] = daten.pop(name)
+        print("Die Datei mit Passwort und Zugangsdaten war beschädigt. Bitte auf der Einstellungsseite ein neues Passwort festlegen "
+              "und die Schlüssel neu eintragen.")
 
 
 def lies_wlan(pfad):
@@ -131,6 +150,7 @@ def main(argv=None):
         _esptool(board.chip, a.port, "read-flash", hex(ANFANG), hex(board.groesse - ANFANG), str(ordner / "alt.bin"))
         fs = oeffne((ordner / "alt.bin").read_bytes())
         alt = lies_ordner(fs, "daten") if fs and "daten" in fs.listdir("/") else {}
+        lege_kaputte_beiseite(alt)
         print(f"Übernommen: {len(alt)} Dateien mit Einstellungen und Daten.")
         dateien = {**programm(), **alt, **daten}
         if "daten/wlan.json" not in dateien:
@@ -148,7 +168,8 @@ def main(argv=None):
               f"Noch einmal versuchen: python -m esptool --chip {board.chip} --port {a.port} write-flash 0x0 \"{abbild}\"\nDanach den Ordner löschen.")
         raise
     shutil.rmtree(ordner)
-    print("Fertig. Das Board startet jetzt von selbst.")
+    print("Fertig. Das Board startet jetzt von selbst. Einstellungen im Browser: http://wandanzeige.local/einstellungen\n"
+          "(oder statt des Namens die IP-Adresse, sie steht in der Geräteliste des Routers).")
 
 
 if __name__ == "__main__":

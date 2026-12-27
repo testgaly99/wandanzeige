@@ -113,6 +113,13 @@ def isdecimal(s):
     return bool(s) and all(z in "0123456789" for z in s)  # isdecimal() fehlt dort
 
 
+def isprintable(s):
+    """Hält Steuerzeichen, Zeilenumbrüche und unsichtbare Zeichen fern. shortcut: nicht die ganze Unicode-Tabelle; gebraucht
+    wird es für Zugangsdaten, die in Kopfzeilen landen."""
+    return not any(z < " " or "\x7f" <= z <= "\xa0" or z == "\xad" or "\u2000" <= z <= "\u200f" or "\u2028" <= z <= "\u202f"
+                   or "\u205f" <= z <= "\u206f" or "\ud800" <= z <= "\uf8ff" or z in "\u1680\u3000\ufeff" for z in s)
+
+
 def removeprefix(s, p):
     return s[len(p):] if s.startswith(p) else s
 

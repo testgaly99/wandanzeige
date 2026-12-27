@@ -36,7 +36,6 @@ ABBRUCH = [
     "import hashlib\nhashlib.scrypt(b'')",
     "import time as t\nt.perf_counter()",
     "import math\nmath.dist((1,), (2,))",
-    "'a'.isprintable()",
     "(1).bit_length()",
     "(1).to_bytes(2)",
     "a = {}\nb = a | {1: 2}",
@@ -101,7 +100,7 @@ def test_uebersetzt_alles_und_schreibt_nur_ins_ziel(tmp_path):
     assert (tmp_path / "wandanzeige" / "kern.py").is_file()
     assert (tmp_path / "geraet" / "netz.py").is_file() and (tmp_path / "geraet" / "wurzeln.pem").is_file()
     assert (tmp_path / "_h.py").is_file() and (tmp_path / "zoneinfo.py").is_file()
-    assert not (tmp_path / "wandanzeige" / "server.py").exists()
+    assert not (tmp_path / "wandanzeige" / "__main__.py").exists()
 
 
 def test_ueberschreibt_keine_fremden_dateien(tmp_path):

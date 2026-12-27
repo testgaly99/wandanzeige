@@ -91,7 +91,7 @@ class Probeseite:
 
     async def _setzen(self, request):
         if self.setzen_verboten:
-            return _antwort(403, {"fehler": "Ersteinrichtung bitte über die Heimnetz-Adresse des Pi (wandanzeige.local oder die IP aus hostname -I)."})
+            return _antwort(403, {"fehler": "Zum Einrichten bitte die Adresse wandanzeige.local oder die IP-Adresse der Wandanzeige verwenden (sie steht in der Geräteliste deines Routers)."})
         pw = (await request.json()).get("passwort")
         if not isinstance(pw, str) or not 8 <= len(pw) <= 200:
             return _antwort(400, {"fehler": "Das Passwort braucht 8 bis 200 Zeichen."})
@@ -111,6 +111,12 @@ class Probeseite:
 
     async def _speichern(self, request):
         teil = await request.json()
+        pw = teil.pop("passwort", None)
+        if "worker_url" in teil:  # wie einstellungen_api: erst die Adresse, dann das Passwort
+            if teil["worker_url"] and not teil["worker_url"].startswith("wss://"):
+                return _antwort(400, {"fehler": "worker_url: Die Adresse muss mit wss:// beginnen, zum Beispiel wss://x"})
+            if pw != PASSWORT:
+                return _antwort(403, {"fehler": "Falsches Passwort."})
         try:
             einst.pruefe(teil)
         except ValueError as x:
@@ -249,7 +255,7 @@ def test_ersteinrichtung_zeigt_servertext(abgemeldet, testseite):
     testseite.setzen_verboten = True
     page.get_by_label("Neues Passwort", exact=True).fill(PASSWORT)
     page.get_by_role("button", name="Passwort festlegen").click()
-    page.wait_for_selector("#login-fehler:has-text('hostname -I')")
+    page.wait_for_selector("#login-fehler:has-text('wandanzeige.local')")
     testseite.setzen_verboten = False
     page.get_by_label("Neues Passwort", exact=True).fill("kurz")
     page.get_by_role("button", name="Passwort festlegen").click()
@@ -713,13 +719,42 @@ def test_hilfe_erklaert_beschaedigte_datei(seite, testseite):
     t = seite.locator('section[data-seite="hilfe"]').inner_text()
     assert "Datei mit Passwort und Zugangsdaten beschädigt" in t
     # nur das echte Verhalten: kein Einmal-Code, keine Sicherung der Geheimnisse, keine Dateinamen (Design §12)
-    assert "Zum ersten Mal hier?" in t and "QR-Code" in t and "WIEDERHERSTELLEN" in t and "SSH" in t
+    assert "Zum ersten Mal hier?" in t and "QR-Code" in t and "WIEDERHERSTELLEN" in t and "SSH" in t and "Laptop" not in t
     # ohne Pi-Schlüssel gibt es keine Brücke, also keinen Weg über Alexa; der QR-Code kommt von der Wand selbst (kern K2 c)
     assert "Alexa" not in t.split("Trage danach")[0]
     assert "Alexa-Verbindung" in t and "Verbindungen" in t
     for verboten in ["Sicherung", "Einmal-Code", "geheimnisse.json", "Karte"]:
         assert verboten not in t, verboten
-    assert "Finde zuerst die IP-Adresse" in t and "hostname -I" in t and "unter dem QR-Code" not in t
+    assert "Finde zuerst die IP-Adresse" in t and "Geräteliste deines Routers" in t and "unter dem QR-Code" not in t
+    # die Adressen passen zu dem Anschluss, über den die Seite gerade offen ist (Pi 8080, ESP32 keiner)
+    port = urlsplit(testseite.basis).port
+    assert f"http://<IP-Adresse>:{port}/einstellungen" in t and "8080" not in t and "hostname" not in t
+
+
+def _als_esp32(page):
+    """Das Abbild für den ESP32 kennzeichnet die Seite (aufspielen.py); hier geschieht das unterwegs."""
+    def seite(route):
+        html = (WEB / "einstellungen.html").read_text(encoding="utf-8")
+        assert '<html lang="de">' in html
+        route.fulfill(body=html.replace('<html lang="de">', '<html lang="de" data-geraet="esp32">'), content_type="text/html")
+    page.route(re.compile(r"^http://[^/]+/einstellungen(#.*)?$"), seite)
+
+
+def test_texte_am_esp32(abgemeldet, testseite):
+    page = abgemeldet
+    _als_esp32(page)
+    page.goto(testseite.basis + "/einstellungen")  # noch nicht angemeldet
+    page.get_by_text("Zum ersten Mal hier?").click()
+    t = page.locator("main").inner_text()
+    assert f"http://wandanzeige.local:{urlsplit(testseite.basis).port}/einstellungen" in t and "Geräteliste deines Routers" in t
+    testseite.lesen_fehler = 503
+    page.goto("about:blank")
+    page.goto(testseite.basis + "/einstellungen#/hilfe")
+    hilfe = page.locator('section[data-seite="hilfe"]').inner_text()
+    assert "Schließe das Gerät an den Laptop an und lass Claude es neu aufspielen. Deine Einstellungen bleiben erhalten." in hilfe
+    assert "Zum ersten Mal hier?" in hilfe and "Ohne den Schlüssel für die Alexa-Verbindung bleibt Alexa stumm." in hilfe
+    for wort in ("SSH", "hostname", "8080", " Pi ", "Tastatur"):
+        assert wort not in t + hilfe, wort
 
 
 def test_menue_link_zur_anzeige(seite, testseite):
@@ -845,3 +880,135 @@ def test_ziele_leer_und_nur_als_text(seite, testseite):
     seite.wait_for_selector('section[data-seite="verbindungen"]')
     assert seite.get_by_label("<img src=x onerror=alert(1)>", exact=True).count() == 1
     assert seite.locator("section img").count() == 0 and not seite.js_fehler
+
+
+# --- Nur wenn /api/status es meldet (ESP32): Sicherung als Datei, Protokoll --------------------------------------
+def test_ohne_meldung_keine_knoepfe_und_kein_protokoll(seite, testseite):
+    oeffne(seite, testseite, "sicherung")
+    seite.wait_for_selector("[data-sicherung]")
+    assert seite.locator("input[type=file]").count() == 0 and seite.get_by_role("link", name="Sicherung herunterladen").count() == 0
+    oeffne(seite, testseite, "status")
+    seite.wait_for_selector("text=Abfahrten")
+    assert seite.get_by_role("heading", name="Protokoll").count() == 0
+
+
+def test_sicherung_als_datei_laden_und_einspielen(seite, testseite):
+    testseite.status_extra = {"sicherung_als_datei": True}
+    antworten, fragen = [], []
+
+    def sicherung(route):
+        if route.request.method == "GET":
+            route.fulfill(status=200, body='{"art": "syn"}', headers={
+                "Content-Type": "application/json", "Content-Disposition": 'attachment; filename="wandanzeige-sicherung.json"'})
+            return
+        antworten.append(route.request.post_data_json)
+        status, inhalt = (200, {"hinweise": ["Worker bleibt."]}) if antworten[-1].get("art") == "syn" else (400, {"fehler": "Fremde Datei."})
+        testseite.einstellungen["fussweg_min"] = 41
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(inhalt))
+    seite.route("**/api/sicherung", sicherung)
+    seite.on("dialog", lambda d: (fragen.append(d.message), d.accept() if len(fragen) > 1 else d.dismiss()))
+    oeffne(seite, testseite, "sicherung")
+    with seite.expect_download() as laden:
+        seite.get_by_role("link", name="Sicherung herunterladen").click()
+    assert laden.value.suggested_filename == "wandanzeige-sicherung.json"
+    t = seite.locator('section[data-seite="sicherung"]').inner_text()
+    assert "Letzte Sicherung" not in t and "Gestört" not in t and "nie gesichert" in t  # hier sichert nichts von selbst
+
+    def einspielen(text):
+        seite.get_by_label("Sicherungsdatei").set_input_files({"name": "s.json", "mimeType": "application/json", "buffer": text.encode()})
+        seite.get_by_role("button", name="Einspielen").click()
+    seite.get_by_role("button", name="Einspielen").click()
+    seite.wait_for_selector("[role=alert]:has-text('Bitte wähle zuerst eine Datei aus.')")
+    einspielen("{kaputt")
+    seite.wait_for_selector("[role=alert]:has-text('Das ist keine Sicherung der Wandanzeige.')")
+    with seite.expect_event("dialog"):
+        einspielen('{"art": "syn"}')  # Rückfrage verneint
+    assert len(fragen) == 1 and "ersetz" in fragen[0] and antworten == []
+    einspielen('{"art": "fremd"}')
+    seite.wait_for_selector("[role=alert]:has-text('Fremde Datei.')")
+    einspielen('{"art": "syn", "x": "Müll"}')
+    seite.wait_for_selector("[role=status]:has-text('Eingespielt. Worker bleibt.')")
+    assert seite.get_by_role("alert").inner_text() == "" and antworten[-1] == {"art": "syn", "x": "Müll"}
+    seite.get_by_role("link", name="Zurück").click()
+    seite.get_by_role("link", name="Wege", exact=True).click()
+    assert seite.get_by_label("Minuten zu Fuß bis zum Bahnsteig").input_value() == "41"  # neue Werte, nicht die alten
+    assert seite.js_fehler == [m for m in seite.js_fehler if "400" in m]
+
+
+def test_status_zeigt_das_protokoll_nur_als_text(seite, testseite):
+    testseite.status_extra = {"sicherung_als_datei": True, "protokoll": ["2027-01-04 Zeile 1", "<img src=x onerror=alert(1)>"]}
+    oeffne(seite, testseite, "status")
+    seite.get_by_role("heading", name="Protokoll").wait_for()
+    assert seite.locator("pre").inner_text() == "2027-01-04 Zeile 1\n<img src=x onerror=alert(1)>"
+    assert seite.locator("section img").count() == 0 and not seite.js_fehler
+
+
+def test_reihenfolge_der_schluessel_ist_keine_aenderung(seite, testseite):
+    e = testseite.einstellungen
+    e["pixoo"] = dict(reversed(list(e["pixoo"].items())))
+    e["pixoo"]["kuerzel"] = {"Testdorf": "TD", "Musterhausen": "MH"}
+    e["kanaele"] = dict(reversed(list(e["kanaele"].items())))
+    for name in ("pixoo", "warnungen"):
+        oeffne(seite, testseite, name)
+        seite.get_by_role("button", name="Speichern").click()
+        seite.wait_for_selector("[role=status]:has-text('Nichts geändert')")
+    seite.get_by_label("Handy", exact=True).click()
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert len(posts(testseite, "/api/einstellungen")) == 1
+
+
+# --- Adresse der Alexa-Verbindung: nur mit Passwort zu ändern -------------------------------------------------
+WORKER = "Adresse der Alexa-Verbindung (Worker)"
+WORKER_PW = "Dein Passwort für diese Seite"
+
+
+def test_gespeicherte_worker_adresse_mit_leerzeichen_sperrt_die_seite_nicht(seite, testseite):
+    testseite.einstellungen["worker_url"] = "wss://alt.example/pi "  # läuft: die Brücke schneidet den Rand ab
+    oeffne(seite, testseite, "verbindungen")
+    seite.get_by_label("Name der Station bei OpenBoards").fill("Musterhausen")
+    seite.get_by_role("button", name="Speichern").click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"openboards_station": "Musterhausen"}]
+
+
+def test_worker_adresse_verlangt_das_passwort_nur_bei_aenderung(seite, testseite):
+    testseite.einstellungen["worker_url"] = "wss://alt.example/pi"
+    oeffne(seite, testseite, "verbindungen")
+    feld, pw = seite.get_by_label(WORKER, exact=True), seite.get_by_label(WORKER_PW, exact=True)
+    assert feld.input_value() == "wss://alt.example/pi" and not pw.is_visible() and pw.input_value() == ""
+    namen = seite.locator('section[data-seite="verbindungen"] [data-feld]').evaluate_all("fs => fs.map(f => f.dataset.feld)")
+    assert namen[-3:] == ["worker_url", "worker_passwort", "pi_schluessel"]
+    speichern = seite.get_by_role("button", name="Speichern")
+    seite.get_by_label("Name der Station bei OpenBoards").fill("Musterhausen")
+    speichern.click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen") == [{"openboards_station": "Musterhausen"}]  # ohne Änderung kein Passwort
+
+    feld.fill("wss://neu.example/pi")
+    assert pw.is_visible() and pw.get_attribute("type") == "password" and pw.get_attribute("autocomplete") == "new-password"
+    feld.fill("wss://alt.example/pi ")
+    assert not pw.is_visible()  # wieder die alte
+    feld.fill(" wss://neu.example/pi ")
+    speichern.click()
+    seite.wait_for_selector('[data-feld="worker_passwort"] .fehler:has-text("Passwort")')
+    assert len(posts(testseite, "/api/einstellungen")) == 1  # nichts geschickt
+    pw.fill("falsch-falsch")
+    speichern.click()
+    seite.wait_for_selector('[data-feld="worker_passwort"] .fehler:has-text("Falsches Passwort.")')
+    pw.fill(PASSWORT)
+    speichern.click()
+    gespeichert(seite)
+    assert posts(testseite, "/api/einstellungen")[-1] == {"worker_url": "wss://neu.example/pi", "passwort": PASSWORT}
+    assert testseite.einstellungen["worker_url"] == feld.input_value() == "wss://neu.example/pi"
+    assert not pw.is_visible() and pw.input_value() == ""
+    assert PASSWORT not in seite.evaluate("JSON.stringify([zustand, {...localStorage}, {...sessionStorage}])")
+
+
+def test_worker_adresse_unbrauchbar_zeigt_fehler_am_feld(seite, testseite):
+    oeffne(seite, testseite, "verbindungen")
+    seite.get_by_label(WORKER, exact=True).fill("https://neu.example/pi")
+    seite.get_by_label(WORKER_PW, exact=True).fill(PASSWORT)
+    seite.get_by_role("button", name="Speichern").click()
+    seite.wait_for_selector('[data-feld="worker_url"] .fehler:has-text("muss mit wss:// beginnen")')
+    assert "worker_url" not in seite.locator('section[data-seite="verbindungen"]').inner_text()

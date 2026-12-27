@@ -5,14 +5,15 @@ import logging
 import os
 from collections import deque
 
-from geraet import netz, speicher, uhr as uhrwerk, wlan
+from geraet import netz, sicherung, speicher, uhr as uhrwerk, webserver, wlan
 from wandanzeige import ausgaenge as echte_ausgaenge
-from wandanzeige import bruecke
+from wandanzeige import bruecke, einstellungen_api, server
 from wandanzeige.kern import Kern, echte_quellen
 from wandanzeige.pixoo import Pixoo
 
 log = logging.getLogger(__name__)
 DATEN = "/daten"
+WEB = "/app/web"
 TAKT_S = 5
 WAECHTER_MS = 120000
 MELDEN_S = 3600
@@ -83,10 +84,18 @@ class Lauf:
 
 
 def starte(ordner, sitzung, uhr, *, quellen=None, ausgaenge=echte_ausgaenge, pixoo=None, takt_s=TAKT_S,
-           fuettere=lambda: None, verbinde=bruecke.verbinde):
+           fuettere=lambda: None, verbinde=bruecke.verbinde, einstellungen_url=None):
     """Lädt den Kern aus `ordner` und startet Takt und Brücke. Die Uhr gilt als nicht gestellt, bis `uhr.halte` es sagt."""
-    kern = Kern.laden(ordner, quellen or echte_quellen(), ausgaenge, False, sitzung=sitzung, pixoo=pixoo or Pixoo())
+    kern = Kern.laden(ordner, quellen or echte_quellen(), ausgaenge, False, sitzung=sitzung, pixoo=pixoo or Pixoo(),
+                      einstellungen_url=einstellungen_url)
     return Lauf(kern, uhr, takt_s, fuettere, verbinde)
+
+
+def webseite(kern, uhr, web=WEB):
+    """Einstellungsseite und Anzeige im Browser, mit denselben Schutzregeln wie am Pi."""
+    routen = einstellungen_api.routen(kern, {"geheimnisse": kern.geheimnisse_pfad, "web": web}, uhr,
+                                      sicherung.Geraet(kern, uhr, protokoll.zeilen))
+    return server.erstelle_app(kern, web, uhr, routen, sitzung_ok=einstellungen_api.sitzungspruefer(kern.geheimnisse_pfad, uhr))
 
 
 async def melde_speicher():
@@ -102,9 +111,12 @@ async def melde_speicher():
 async def betrieb(leitung, fuettere):
     funk = wlan.Wlan(DATEN, leitung)
     netz.netz_steht = funk.steht
-    lauf = starte(DATEN, netz.ClientSession(), uhrwerk.jetzt, fuettere=fuettere)
+    lauf = starte(DATEN, netz.ClientSession(), uhrwerk.jetzt, fuettere=fuettere,
+                  einstellungen_url=lambda: "http://%s/einstellungen" % funk.adresse())
+    seite = webseite(lauf.kern, uhrwerk.jetzt)
     lauf.neben("WLAN", funk.halte)
     lauf.neben("Uhr", lambda: uhrwerk.halte(lauf.kern))
+    lauf.neben("Webserver", lambda: webserver.halte(seite, "0.0.0.0", 80))  # ohne Angabe im Browser: Port 80
     lauf.neben("Speicher", melde_speicher)
     await asyncio.gather(*lauf.aufgaben)
 

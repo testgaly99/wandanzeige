@@ -13,6 +13,7 @@ import netz
 import objekte
 import szenen
 import zone
+from wandanzeige.einstellungen_api import ist_heimnetz
 
 FIXTURES = Path(__file__).resolve().parents[2] / "pi" / "tests" / "fixtures"
 
@@ -125,6 +126,14 @@ def test_umlaut(mpy):
 def test_gross_und_klein(mpy):
     liste = ["Müll", "ÄÖÜäöü", "Straße", "é Ç ñ × ÷", "Bus 999"]
     assert mpy("kleines", "texte", liste) == [[s.upper(), s.lower(), s.casefold()] for s in liste]
+
+
+def test_druckbar_und_heimnetz(mpy):
+    texte = ["", "abc ä €", "Müll-\U0001F600", "a\tb", "a\nb", "a\rb", "\0", "\x1f", "~", "\x7f", "\x85", "\xa0", "\xa1", "\xad", "\u1680",
+             "\u2000", "\u200b", "\u2010", "\u2028", "\u202e", "\u2030", "\u205f", "\u2064", "\u2070", "\u3000", "\u3001", "\ue000", "\ufeff"]
+    ips = ["192.168.1.5", "192.169.0.1", "10.0.0.2", "11.0.0.1", "172.15.255.255", "172.16.0.0", "172.31.255.255", "172.32.0.0",
+           "127.0.0.1", "169.254.1.1", "169.255.0.1", "8.8.8.8", "100.64.0.1", "0.0.0.0", "", "kein-ip", "192.168.1.5, 8.8.8.8", None]
+    assert mpy("kleines", "druckbar_und_heimnetz", texte, ips) == [[t.isprintable() for t in texte], [ist_heimnetz(ip) for ip in ips]]
 
 
 def test_speichern_nur_bei_aenderung(mpy):

@@ -38,6 +38,14 @@ class Gegenstelle:
     def warte(self, koroutine, t=60):
         return asyncio.run_coroutine_threadsafe(koroutine, self.schleife).result(t)
 
+    def ende(self):
+        """Gibt die Anschlüsse frei: der nächste Test legt seine eigene Gegenstelle auf dieselben."""
+        async def zu():
+            self.pixoo.close()
+            await self.runner.cleanup()
+        self.warte(zu())
+        self.schleife.call_soon_threadsafe(self.schleife.stop)
+
     async def _server(self, zerts):
         from test_netz import PIXOO
         app = web.Application()
@@ -136,7 +144,7 @@ def pc(emu_zerts):
     g = Gegenstelle(emu_zerts)
     g.zerts = emu_zerts
     yield g
-    g.schleife.call_soon_threadsafe(g.schleife.stop)
+    g.ende()
 
 
 @pytest.fixture(scope="module")

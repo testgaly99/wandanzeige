@@ -345,7 +345,7 @@ def lade(pfad) -> dict:
         _log.warning("Einstellungen kaputt (%s), Datei gesichert, Standardwerte gelten", x)
         _sichere_kaputt(pfad)
         rueckfall_hinweis = ("Die Einstellungen waren kaputt, es gelten Standardwerte. "
-                             "Eine Kopie der alten Datei liegt auf dem Pi.")
+                             "Eine Kopie der alten Datei liegt auf dem Gerät.")
         d = None
     return {**copy.deepcopy(STANDARD), **(d or {})}
 

@@ -87,7 +87,8 @@ def test_alexa_bis_pixoo_und_warnung(waechter_geprueft, emu_zerts, tmp_path):  #
         leser.warte("Brücke verbunden", 180)
 
         def frage(intent, *slots, erwartet="", bilder=None, langsam=False):
-            """Stellt die Frage; `bilder`: so viele Einzelbilder hat die Ansicht, die danach auf der Tafel erscheinen muss."""
+            """Stellt die Frage; `bilder`: so viele Einzelbilder hat die Ansicht, die danach auf der Tafel erscheinen muss (1: das
+            Ruhebild). Ohne Wetterdaten kommt die neue Ansicht zuerst als ein einziges, stehendes Bild."""
             t = time.time()
             marken.append((t, "Alexa: " + intent))
             a = u.alexa(intent, *slots)
@@ -96,10 +97,14 @@ def test_alexa_bis_pixoo_und_warnung(waechter_geprueft, emu_zerts, tmp_path):  #
             if not (langsam and a["antwort"] == ZU_LANGSAM):  # sonst muss der Satz vom Chip selbst kommen
                 assert erwartet in a["antwort"] and a["antwort"] != ZU_LANGSAM, a
             if bilder:
-                def da():
-                    return [p for p in list(welt.pixoo_log) if p[0] > t and p[1:4] == ("Draw/SendHttpGif", bilder - 1, bilder)]
-                assert warte_auf(da, 90), "die Ansicht erscheint nicht auf der Tafel"
-                print(f"   auf der Tafel nach {da()[0][0] - t:.1f} s")
+                art = "Ruhebild" if bilder == 1 else "Ansicht"
+
+                def ganz():
+                    return [p for p in welt.bilder_seit(t, art) if p[2:4] == (bilder - 1, bilder)]
+                assert warte_auf(ganz, 90), "die Ansicht erscheint nicht auf der Tafel"
+                erstes = welt.bilder_seit(t, art)[0]
+                print(f"   erstes Bild der neuen Ansicht nach {erstes[0] - t:.1f} s (Folge aus {erstes[3]}), "
+                      f"alle {bilder} Bilder nach {ganz()[0][0] - t:.1f} s")
 
         # gleich nach dem Start baut der Chip noch Verbindungen auf: der Worker darf seinen Ersatzsatz sagen, die Tafel muss folgen
         frage("ZuegeZeigen", bilder=8, langsam=True)
@@ -139,5 +144,5 @@ def test_alexa_bis_pixoo_und_warnung(waechter_geprueft, emu_zerts, tmp_path):  #
         if chip:
             chip.ende()
         if welt:
-            welt.schleife.call_soon_threadsafe(welt.schleife.stop)
+            welt.ende()
         e2e._schlussbericht(SimpleNamespace(wrangler=u.wrangler), bericht, probleme)

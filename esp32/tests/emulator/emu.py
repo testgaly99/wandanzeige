@@ -29,11 +29,11 @@ class Emu:
     def __init__(self, flash, port, netz_port):
         self.protokoll = open(flash.with_suffix(".log"), "w")
         self.p = subprocess.Popen(
-            [str(QEMU), "-display", "none", "-monitor", "none", "-machine", "esp32s3", "-m", "8M",
+            [str(QEMU), "-display", "none", "-monitor", "stdio", "-machine", "esp32s3", "-m", "8M",
              "-drive", f"file={flash},if=mtd,format=raw", "-global", "driver=ssi_psram,property=is_octal,value=true",
              "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true",
              "-serial", f"tcp:127.0.0.1:{port},server=on,wait=on", "-serial", f"tcp:127.0.0.1:{netz_port},server=on,wait=off"],
-            stdout=self.protokoll, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            stdin=subprocess.PIPE, stdout=self.protokoll, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.puffer = b""
         for _ in range(50):
             try:
@@ -85,6 +85,13 @@ class Emu:
         fehler = self.bis(b"\x04>", t)[:-2].decode("utf-8", "replace")
         assert not fehler, ausgabe + "\n" + fehler
         return ausgabe
+
+    def strom_weg(self):
+        """Hält den Chip an einer beliebigen Stelle an und beendet den Emulator. Was der Chip dem Flash schon übergeben hat,
+        steht danach in der Datei: QEMU schreibt nebenher, hartes Beenden verlöre es, ein echter Flash nicht."""
+        self.p.stdin.write(b"stop\nquit\n")
+        self.p.stdin.flush()
+        self.p.wait(30)
 
     def ende(self):
         self.p.terminate()

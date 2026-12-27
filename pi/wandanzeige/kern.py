@@ -225,34 +225,42 @@ class Kern:
 
     # --- Zustand -----------------------------------------------------------------
     def _lade_zustand(self):
-        z = ein.lade_zustand(self.zustand_pfad)
-
         def versuche(f):
             try:
                 f()
             except (KeyError, TypeError, ValueError, AttributeError):
                 log.warning("Zustand: ein Teil ist unlesbar und wird ignoriert")
+        for name, wert in self._aus_zustand(ein.lade_zustand(self.zustand_pfad), versuche).items():
+            setattr(self, name, wert)
+        self._geschrieben = json.dumps(self._zustand_dict(), sort_keys=True)
+
+    @staticmethod
+    def _aus_zustand(z: dict, versuche) -> dict:
+        """Attributname -> Wert aus dem gespeicherten Zustand; was fehlt, bekommt den Anfangswert. `versuche(f)` ruft f auf
+        und entscheidet, was bei einem unlesbaren Teil geschieht."""
+        a = {"fahrten": [], "starts": {}, "warntexte": {}, "pausen": {}, "kontingente": standard_kontingente(),
+             "gemeldet": set(), "geweckt_am": None, "route": None, "route_seit": None,
+             "_schlaf_am": z.get("schlaf_am"), "_feste_am": z.get("feste_am")}
 
         def fahrten():
             for d in z.get("fahrten", []):
-                versuche(lambda d=d: self.fahrten.append(UeberwachteFahrt.aus_dict(d)))
+                versuche(lambda d=d: a["fahrten"].append(UeberwachteFahrt.aus_dict(d)))
 
         def kontingente():
             for n, d in z.get("kontingente", {}).items():
-                if n in self.kontingente:
-                    self.kontingente[n] = Kontingent.aus_dict(d)
+                if n in a["kontingente"]:
+                    a["kontingente"][n] = Kontingent.aus_dict(d)
 
         versuche(fahrten)
         versuche(kontingente)
-        versuche(lambda: self.starts.update({k: dict(v) for k, v in z.get("starts", {}).items()}))
-        versuche(lambda: self.warntexte.update({k: str(v) for k, v in z.get("warntexte", {}).items()}))
-        versuche(lambda: self.pausen.update({k: str(v) for k, v in z.get("pausen", {}).items()}))
-        versuche(lambda: self.gemeldet.update(str(x) for x in z.get("gemeldet", [])))
-        versuche(lambda: setattr(self, "geweckt_am", zu_berlin(z["geweckt_am"]) if z.get("geweckt_am") else None))
-        versuche(lambda: setattr(self, "route", Route.aus_dict(z["route"]) if z.get("route") else None))
-        versuche(lambda: setattr(self, "route_seit", zu_berlin(z["route_seit"]) if z.get("route_seit") else None))
-        self._schlaf_am, self._feste_am = z.get("schlaf_am"), z.get("feste_am")
-        self._geschrieben = json.dumps(self._zustand_dict(), sort_keys=True)
+        versuche(lambda: a["starts"].update({k: dict(v) for k, v in z.get("starts", {}).items()}))
+        versuche(lambda: a["warntexte"].update({k: str(v) for k, v in z.get("warntexte", {}).items()}))
+        versuche(lambda: a["pausen"].update({k: str(v) for k, v in z.get("pausen", {}).items()}))
+        versuche(lambda: a["gemeldet"].update(str(x) for x in z.get("gemeldet", [])))
+        versuche(lambda: a.update(geweckt_am=zu_berlin(z["geweckt_am"]) if z.get("geweckt_am") else None))
+        versuche(lambda: a.update(route=Route.aus_dict(z["route"]) if z.get("route") else None))
+        versuche(lambda: a.update(route_seit=zu_berlin(z["route_seit"]) if z.get("route_seit") else None))
+        return a
 
     def _zustand_dict(self) -> dict:
         ids = {f.id for f in self.fahrten}

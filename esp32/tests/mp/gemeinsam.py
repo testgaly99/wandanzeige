@@ -68,6 +68,6 @@ def neuer_kern(klasse, start, quellen, ausgaenge, pixoo, **aenderungen):
     e.update(demo.demo_einstellungen(start))
     e.update(aenderungen)
     ein.pruefe(e)
-    url = lambda: "http://192.168.1.2:8080/einstellungen"
+    url = lambda: "http://192.168.1.2/einstellungen"
     return klasse(e, dict(demo.DEMO_GEHEIMNISSE), "/x/zustand.json", quellen, ausgaenge, True,
                   sitzung=object(), pixoo=pixoo, einstellungen_url=url)
