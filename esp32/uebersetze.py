@@ -14,6 +14,7 @@ from pathlib import Path
 HIER = Path(__file__).resolve().parent
 QUELLE = HIER.parent / "pi" / "wandanzeige"
 ERSATZ = HIER / "ersatz"
+GERAET = HIER / "geraet"
 MARKE = "# übersetzt von uebersetze.py, nicht ändern\n"
 
 NUR_PI = {"__main__.py", "server.py", "sicherung.py"}
@@ -51,9 +52,8 @@ FIRMWARE = {modul: set(namen.split()) for modul, namen in {
     "time": "gmtime localtime mktime sleep sleep_ms sleep_us ticks_add ticks_cpu ticks_diff ticks_ms ticks_us time "
             "time_ns monotonic",  # monotonic ersetzt der Übersetzer
 }.items()}
-# Stellen in Teilen, die erst später ersetzt werden (Netz, Bildschirm über Subprozess): dort scheitern sie laut
+# Bildschirm des Pi über Subprozess: gibt es am ESP32 nicht, dort scheitert es laut
 AUSNAHMEN = {("ausgaenge.py", "asyncio.create_subprocess_exec"), ("ausgaenge.py", "asyncio.subprocess"),
-             ("bruecke.py", "asyncio.get_running_loop"), ("bruecke.py", ".add_done_callback"),
              ("ausgaenge.py", ".isspace")}
 # eingebaute Namen von CPython, die MicroPython nicht hat (TimeoutError wird ersetzt)
 MP_BUILTINS = set("""ArithmeticError AssertionError AttributeError BaseException EOFError Ellipsis Exception
@@ -456,7 +456,7 @@ def _auswahl(baum, behalten):
 
 def _module():
     """Alles, was außer dem Paket selbst importiert werden darf."""
-    return set(FIRMWARE) | {p.stem for p in ERSATZ.iterdir() if p.suffix == ".py" or p.is_dir()}
+    return set(FIRMWARE) | {GERAET.name} | {p.stem for p in ERSATZ.iterdir() if p.suffix == ".py" or p.is_dir()}
 
 
 def _namen_in(modul):
@@ -490,7 +490,7 @@ def uebersetze_text(quelltext, datei):
 
 
 def uebersetze(ziel):
-    """Schreibt ziel/wandanzeige/ und die Ersatzbibliotheken. Erst alles übersetzen, dann schreiben."""
+    """Schreibt ziel/wandanzeige/, ziel/geraet/ und die Ersatzbibliotheken. Erst alles übersetzen, dann schreiben."""
     ziel = Path(ziel)
     paket = ziel / "wandanzeige"
     for alt in paket.rglob("*.py"):
@@ -506,7 +506,8 @@ def uebersetze(ziel):
     for rel, text in fertig.items():
         (paket / rel).parent.mkdir(parents=True, exist_ok=True)
         (paket / rel).write_text(text, encoding="utf-8", newline="\n")
-    shutil.copytree(ERSATZ, ziel, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+    for von, nach in ((ERSATZ, ziel), (GERAET, ziel / GERAET.name)):
+        shutil.copytree(von, nach, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def main():

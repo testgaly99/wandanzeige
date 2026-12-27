@@ -1,22 +1,2 @@
-"""Attrappe: nur die Namen. Das echte Netz folgt und ersetzt diese Datei."""
-
-
-class ClientError(Exception):
-    pass
-
-
-class WSServerHandshakeError(ClientError):
-    pass
-
-
-def ClientTimeout(**k):
-    return k
-
-
-class ClientSession:
-    async def close(self):
-        pass
-
-
-class WSMsgType:
-    TEXT = 1
+"""Die Namen, die wandanzeige aus aiohttp benutzt; das Netz selbst steht in geraet/netz.py."""
+from geraet.netz import ClientError, ClientSession, ClientTimeout, WSMsgType, WSServerHandshakeError

@@ -5,6 +5,7 @@ in der Kopfzeile Authorization mit und steht nie in einer Logzeile."""
 import asyncio
 import json
 import logging
+import time
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -39,7 +40,6 @@ async def verbinde(url, schluessel, verarbeite, ping_s=30.0, pong_frist_s=10.0, 
     if not schluessel:
         raise ValueError("Die Brücke braucht einen Schlüssel")
     kopf = {"Authorization": f"Bearer {schluessel}"}
-    schleife = asyncio.get_running_loop()
     versuch = 0
     zustand = None  # noch unbekannt
 
@@ -54,7 +54,7 @@ async def verbinde(url, schluessel, verarbeite, ping_s=30.0, pong_frist_s=10.0, 
 
     async with aiohttp.ClientSession() as sitzung:
         while True:
-            start = schleife.time()  # nur Abstandsmessung, keine Fachzeit
+            start = time.monotonic()  # nur Abstandsmessung, keine Fachzeit
             try:
                 async with sitzung.ws_connect(url, headers=kopf) as ws:
                     log.info("Brücke verbunden")
@@ -67,7 +67,7 @@ async def verbinde(url, schluessel, verarbeite, ping_s=30.0, pong_frist_s=10.0, 
                 # nur Typ und Text: repr() trüge die Anfrage-Kopfzeilen mit dem Schlüssel
                 log.warning("Brücke getrennt (%s: %s)", type(e).__name__, e)
             melde(False)
-            if schleife.time() - start >= ping_s:
+            if time.monotonic() - start >= ping_s:
                 versuch = 0
             await asyncio.sleep(wartezeit(versuch, max_warte_s))
             versuch += 1
@@ -92,6 +92,12 @@ async def _halte(ws, verarbeite, ping_s, pong_frist_s):
                 await ws.close()
                 return
 
+    async def beantworte(text):
+        try:
+            await _beantworte(ws, text, verarbeite)
+        finally:
+            laufend.discard(asyncio.current_task())  # MicroPython hat kein add_done_callback
+
     pinger = asyncio.create_task(pinge())
     try:
         async for nachricht in ws:
@@ -100,9 +106,7 @@ async def _halte(ws, verarbeite, ping_s, pong_frist_s):
             if nachricht.data == "pong":
                 pong.set()
                 continue
-            aufgabe = asyncio.create_task(_beantworte(ws, nachricht.data, verarbeite))
-            laufend.add(aufgabe)
-            aufgabe.add_done_callback(laufend.discard)
+            laufend.add(asyncio.create_task(beantworte(nachricht.data)))
     finally:
         pinger.cancel()
         await asyncio.gather(pinger, return_exceptions=True)

@@ -30,7 +30,7 @@ ABBRUCH = [
     "import json\njson.dumps(1, indent=2)",
     "import asyncio\nasyncio.to_thread(print)",
     "import asyncio\nasyncio.timeout(1)",
-    "import asyncio\nasyncio.get_running_loop()",  # Ausnahme nur für bruecke.py
+    "import asyncio\nasyncio.get_running_loop()",
     "from asyncio import Queue",
     "from datetime import UTC",  # das Ersatzmodul kennt den Namen nicht
     "import hashlib\nhashlib.scrypt(b'')",
@@ -79,7 +79,10 @@ def test_bricht_ab(quelle):
 
 
 def test_ausnahmen_gelten_nur_fuer_ihre_datei():
-    uebersetze.uebersetze_text("import asyncio\nasyncio.get_running_loop()", "bruecke.py")
+    quelle = "import asyncio\nasyncio.subprocess"
+    uebersetze.uebersetze_text(quelle, "ausgaenge.py")
+    with pytest.raises(uebersetze.Fehler):
+        uebersetze.uebersetze_text(quelle, "bruecke.py")
 
 
 def test_nennt_die_zeile():
@@ -91,6 +94,7 @@ def test_uebersetzt_alles_und_schreibt_nur_ins_ziel(tmp_path):
     uebersetze.uebersetze(tmp_path)
     uebersetze.uebersetze(tmp_path)  # zweiter Lauf über das eigene Ergebnis geht
     assert (tmp_path / "wandanzeige" / "kern.py").is_file()
+    assert (tmp_path / "geraet" / "netz.py").is_file() and (tmp_path / "geraet" / "wurzeln.pem").is_file()
     assert (tmp_path / "_h.py").is_file() and (tmp_path / "zoneinfo.py").is_file()
     assert not (tmp_path / "wandanzeige" / "server.py").exists()
 

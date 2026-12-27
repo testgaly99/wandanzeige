@@ -5,7 +5,7 @@ import time
 
 TimeoutError = asyncio.TimeoutError  # den eingebauten Namen gibt es dort nicht
 FEHLT = object()  # „Argument nicht angegeben“ in den erzeugten __init__
-# shortcut: Sekunden-Auflösung und springt mit der Uhr; nur die Demo nutzt es (beschleunigte Uhr)
+# shortcut: ganze Sekunden, springt mit der Uhr; reicht der Brücke (hielt die Verbindung 30 s?) und der Demo
 monotonic = time.time
 
 

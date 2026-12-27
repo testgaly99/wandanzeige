@@ -646,6 +646,8 @@ class datetime:
         if not 0 <= us < 86_400_000_000:
             t, us = divmod(us, 86_400_000_000)
             d += t
+            if not 1 <= d <= 3_652_059:  # Jahre 1 bis 9999
+                raise ValueError
         neu = object.__new__(datetime)
         neu._d, neu._t, neu._tz, neu._fd = d, _td(us), tz, fold
         return neu

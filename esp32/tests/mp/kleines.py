@@ -222,3 +222,42 @@ def zeit_ab(anfang):
     a = d.datetime(2027, 3, 1, 7, 0, 1, tzinfo=d.timezone.utc)
     return [versatz, a.timestamp(), d.datetime.fromtimestamp(1803884401, d.timezone.utc).isoformat(),
             d.date.fromtimestamp(1803884401).isoformat(), abs(d.datetime.now(d.timezone.utc).timestamp() - echt.time()) < 5]
+
+
+def adressen(liste):
+    from urllib.parse import urlsplit
+    aus = []
+    for url in liste:
+        t = urlsplit(url)
+        try:
+            aus.append([t.scheme, t.netloc, t.hostname, t.port, t.path, t.query, t.fragment])
+        except ValueError:
+            aus.append("Fehler")
+    return aus
+
+
+def netz_hilfen(liste):
+    """Zerlegte Adressen und Kopfzeilen aus geraet/netz.py, ohne Verbindung."""
+    from geraet import netz
+    aus = []
+    for url, params in liste:
+        try:
+            ziel, pfad = netz._zerlege(url, "http", params)
+            aus.append([list(ziel), pfad, netz._kopf("GET", ziel, pfad, [("Accept", "*/*")], {"Title": "Zug für S9"}).decode()])
+        except netz.ClientError as e:
+            aus.append(str(e))
+    k = netz._Kopfzeilen()
+    k["content-length"] = "5"
+    return aus + [k.get("Content-Length"), k.get("X"), k.get("X", "y")]
+
+
+def zeit_grenzen():
+    from datetime import datetime
+    aus = []
+    for zeit, schritt in ((datetime(9999, 12, 31, 23, 59, 58), 1), (datetime(9999, 12, 31, 23, 59, 59), 1),
+                          (datetime(1, 1, 1, 0, 0, 1), -1), (datetime(1, 1, 1), -1)):
+        try:
+            aus.append((zeit + timedelta(seconds=schritt)).isoformat())
+        except (ValueError, ArithmeticError):  # CPython: OverflowError
+            aus.append("Fehler")
+    return aus

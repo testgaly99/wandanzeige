@@ -200,6 +200,10 @@ def test_datum_ohne_zeit(mpy):
     assert mpy("kleines", "datum_mit_zeit") == erwartet
 
 
+def test_zeit_ausserhalb_der_jahre(mpy):
+    assert mpy("kleines", "zeit_grenzen") == ["9999-12-31T23:59:59", "Fehler", "0001-01-01T00:00:00", "Fehler"]
+
+
 def test_pfad_als_schluessel(mpy):
     assert mpy("kleines", "pfad_als_schluessel") == 2
 
@@ -218,3 +222,26 @@ def test_protokoll_nennt_den_fehlertyp(mpy):
 @pytest.mark.parametrize("anfang, versatz", [((1970, 1, 1), 0), ((2000, 1, 1), 946684800)])
 def test_unix_zeit_bei_jedem_nullpunkt(mpy, anfang, versatz):
     assert mpy("kleines", "zeit_ab", anfang) == [versatz, 1803884401, "2027-03-01T07:00:01+00:00", "2027-03-01", True]
+
+
+def test_adressen(mpy):
+    liste = ["https://gut.test", "https://Gut.Test:8443/a/b?c=d&e=http://x/#f", "wss://gut.test/pi", "ws://[::1]:8787/pi",
+             "wss:///pi", "gut.test/pi", "http://127.0.0.1:80?a", "https://n:w@gut.test/x", "https://gut.test#a?b"]
+    erwartet = kleines.adressen(liste)
+    assert erwartet[1] == ["https", "Gut.Test:8443", "gut.test", 8443, "/a/b", "c=d&e=http://x/", "f"]
+    assert mpy("kleines", "adressen", liste) == erwartet
+
+
+def test_netz_hilfen(mpy):
+    # die Reihenfolge in dicts ist dort beliebig: höchstens ein Parameter je Adresse
+    liste = [["https://gut.test/kälte tag?a=1", {"text": "Müll & Co=+%"}], ["https://gut.test:8443", {"lat": 48.1}],
+             ["http://192.168.1.5:9000/divoom_api", None], ["http://93.184.215.14/", None], ["http://gut.test/", None],
+             ["https://gut.test:abc/", None], ["https://a b/", None], ["https://n:w@gut.test/", None]]
+    liste += [[u, None] for u in (  # die eigene Fassung von urlsplit und ip_address darf hier nichts durchlassen
+        "http://10.0.0.1.example.com/", "http://134744072/", "http://0x08080808/", "http://0x7f.1/", "http://010.0.0.1/",
+        "http://10.0.0.1./", "http://[::1]/", "https://[::1]/", "http://[::ffff:8.8.8.8]/", "http://93.184.215.14\\@10.0.0.1/",
+        "http://10.0.0.1\\@93.184.215.14/", "http://10.0.0.1@93.184.215.14/", "HTTP://93.184.215.14/", "HTTP://GUT.TEST/")]
+    erwartet = kleines.netz_hilfen(liste)
+    assert erwartet[0][1] == "/k%C3%A4lte%20tag?a=1&text=M%C3%BCll%20%26%20Co%3D%2B%25"
+    assert [isinstance(x, str) for x in erwartet[:-3]] == [False] * 3 + [True] * 19
+    assert mpy("kleines", "netz_hilfen", liste) == erwartet
