@@ -21,7 +21,7 @@ except ImportError:
 MAX_BYTES = 5_000_000
 LANG = 32_768  # längste Zeile, die gebraucht wird; längere DESCRIPTION u. ä. werden nie ganz gehalten
 NAMEN = (b"BEGIN", b"END", b"DTSTART", b"DTEND", b"DURATION", b"SUMMARY", b"RRULE", b"RDATE", b"EXRULE", b"EXDATE",
-         b"RECURRENCE-ID", b"UID", b"SEQUENCE", b"X-WR-TIMEZONE", b"CALSCALE", b"X-KAPUTT")
+         b"RECURRENCE-ID", b"UID", b"SEQUENCE", b"STATUS", b"X-WR-TIMEZONE", b"CALSCALE", b"X-KAPUTT")
 WOCHE = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
 STAEDTE = ("Berlin", "Paris", "Vienna", "Zurich", "Rome", "Madrid", "Amsterdam", "Brussels", "Prague", "Warsaw", "Budapest",
            "Copenhagen", "Stockholm", "Oslo", "Luxembourg", "Ljubljana", "Zagreb", "Belgrade", "Bratislava")
@@ -573,6 +573,8 @@ def _termine_einer_ics(nr_kalender, name, roh, fenster, lo, hi, alle):
                 weg += 1
 
     def neu(f, beginn, ende):
+        if "STATUS" in f and f["STATUS"][0][1].strip().upper() == "CANCELLED":  # D-180: nur, was stattfindet
+            return
         t = Termin(name, _titel(f), _datetime(*beginn), _datetime(*ende), beginn[1] == "D")
         alle.append(((t.beginn.timestamp(), t.titel, nr_kalender, t.ende.timestamp(), t.ganztags), t))
 

@@ -22,7 +22,7 @@ def baue_flash(ziel, dateien):
     """Dasselbe Abbild wie für das Board, nur mit der angepassten Firmware des Emulators."""
     sys.path.append(str(ORDNER / "pylib"))
     import aufspielen
-    ziel.write_bytes(aufspielen.baue_abbild((ORDNER / "flash.bin").read_bytes()[:aufspielen.ANFANG], dateien, aufspielen.BOARDS["s3"]))
+    ziel.write_bytes(aufspielen.baue_abbild((ORDNER / "flash.bin").read_bytes()[:aufspielen.ANFANG], dateien))
 
 
 class Emu:

@@ -1,8 +1,12 @@
 import asyncio
 import json
 import subprocess
+import sys
+import time
 from datetime import datetime
 from pathlib import Path
+
+import pytest
 
 from wandanzeige import einstellungen as ein
 from wandanzeige.modelle import BERLIN
@@ -11,6 +15,26 @@ from wandanzeige.sicherung import (DATEI, sichere, sichere_aus_datenordner,
 
 EINRICHTUNG = Path(__file__).resolve().parents[2] / "einrichtung"
 GEHEIM = "test-token-123"
+
+
+@pytest.fixture(autouse=True)
+def _windows_sperrt_kurz(monkeypatch):
+    """Unter Windows hält zeitweise ein anderes Programm (Virenscanner) Gits neue Dateien fest: nur diesen Fehler wiederholen."""
+    echt = subprocess.run
+
+    def run(*a, **k):
+        for versuch in range(10):
+            try:
+                r = echt(*a, **k)
+            except subprocess.CalledProcessError as x:
+                if versuch == 9 or "Permission denied" not in str(x.stderr):
+                    raise
+            else:
+                if versuch == 9 or "Permission denied" not in str(r.stderr):
+                    return r
+            time.sleep(0.1)
+    if sys.platform == "win32":
+        monkeypatch.setattr(subprocess, "run", run)
 
 
 def jetzt(h=3, m=15):

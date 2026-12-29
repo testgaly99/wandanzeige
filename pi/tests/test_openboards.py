@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 from datetime import datetime
 
 import pytest
@@ -103,6 +104,10 @@ def test_filter(lade_fixture):
     assert {x.art for x in filtere(a, [], "bus")} == {"bus"}
     assert {x.linie for x in filtere(a, [], "999")} == {"999"}
     assert {x.art for x in filtere(a, [], "zug")} == {"zug"}
+    regio = [dataclasses.replace(x, linie="RE 1") for x in a if x.art == "zug"][:1]
+    assert {x.linie for x in filtere(a + regio, [], "sbahn")} == {"S9"}  # ein Regionalzug ist keine S-Bahn (D-52)
+    assert filtere(a + regio, ["999"], "sbahn") == []  # nur gewählte Linien, wie bei „zug“
+    assert [x.linie for x in filtere(a + regio, [], "RE1")] == ["RE 1"]
     assert len(filtere(a, [], None)) == 3
     assert {x.linie for x in filtere(a, ["S9"], None)} == {"S9"}  # nur gewählte Linien
     assert [x.soll for x in filtere(a, [], None)] == sorted(x.soll for x in a)

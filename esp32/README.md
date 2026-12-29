@@ -6,10 +6,10 @@
 ## Aufspielen
 
     python -m pip install -r requirements-aufspielen.txt
-    python aufspielen.py --board s3 --firmware <heruntergeladene Datei> --wlan wlan.json --port COM5
+    python aufspielen.py --firmware <heruntergeladene Datei> --wlan wlan.json --port COM5
 
 `wlan.json`: `{"name": "…", "passwort": "…"}`, bleibt auf diesem Rechner und steht in `.gitignore`. Welche Firmware gebraucht
-wird und wo es sie gibt, steht in `BOARDS` in `aufspielen.py`; die Prüfsumme wird verglichen. Es entsteht ein Abbild für den
+wird und wo es sie gibt, steht oben in `aufspielen.py`; die Prüfsumme wird verglichen. Es entsteht ein Abbild für den
 ganzen Flash: Firmware, Programm unter `/app` (dabei `../pi/web`), eigene Daten unter `/daten`. Beim nächsten Mal wird das Board zuerst gelesen
 und `/daten` übernommen, `--wlan` ist dann nicht mehr nötig. Lässt sich das vorhandene Dateisystem nicht lesen, wird nichts
 geschrieben. Eine kaputte Datei mit Passwort und Zugangsdaten legt es als `geheimnisse.json.kaputt` beiseite. `--abbild datei` baut nur (enthält dann die WLAN-Daten).

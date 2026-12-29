@@ -29,12 +29,12 @@ def mpy(gebaut, tmp_path):
     if not NODE_PAKET.is_dir():
         pytest.skip("MicroPython-Paket fehlt: in code/esp32/tests `npm install --ignore-scripts` ausführen")
 
-    def lauf(modul, funktion, *args):
+    def lauf(modul, funktion, *args, frist=170):  # ohne Last unter 60 s; Reserve für einen ausgelasteten Rechner
         ein, aus = tmp_path / "ein.json", tmp_path / "aus.json"
         ein.write_text(json.dumps([modul, funktion, args]), encoding="utf-8", newline="\n")
         aus.unlink(missing_ok=True)
         p = subprocess.run([node, str(TESTS / "lauf.mjs"), str(gebaut), str(TESTS / "mp"), str(ein), str(aus)],
-                           capture_output=True, encoding="utf-8", errors="replace", timeout=170,  # ohne Last unter 60 s; Reserve für einen ausgelasteten Rechner
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=frist,
                            creationflags=OHNE_FENSTER)
         assert p.returncode == 0 and aus.exists(), f"MicroPython:\n{p.stdout[-3000:]}\n{p.stderr[-3000:]}"
         return json.loads(aus.read_text(encoding="utf-8"))

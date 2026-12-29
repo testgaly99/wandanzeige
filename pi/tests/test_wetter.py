@@ -99,7 +99,7 @@ def test_anfrage_gerundet_nur_user_agent(fake_sitzung, antwort):
     assert "@" not in str(a["kopfzeilen"])
 
 
-@pytest.mark.parametrize("fall", [
+FEHLER = pytest.mark.parametrize("fall", [
     dict(status=404, json={"detail": "nichts"}),
     dict(status=500, daten=b""),
     dict(fehler=asyncio.TimeoutError()),
@@ -108,13 +108,24 @@ def test_anfrage_gerundet_nur_user_agent(fake_sitzung, antwort):
     dict(status=200, json={}),
     dict(status=200, json=[]),
 ])
-def test_fehler_ohne_standort_und_url(fake_sitzung, fall):
+
+
+def _fehler(fake_sitzung, fall):
     fake_sitzung.antworte(URL, **fall)
     with pytest.raises(QuelleFehler) as fehler:
         lauf(w.hole_wetter(fake_sitzung, 52.5234, 13.4061, UA))
-    text = str(fehler.value)
+    return fehler
+
+
+@FEHLER
+def test_fehler_ohne_standort_und_url(fake_sitzung, fall):
+    text = str(_fehler(fake_sitzung, fall).value)
     assert not any(teil in text for teil in ("52.5", "13.4", "http", "brightsky.dev"))
-    # auch ein geloggter Traceback darf die Ursache mit URL nicht mitschleppen
+
+
+@FEHLER
+def test_fehler_ohne_ursache_im_protokoll(fake_sitzung, fall):  # ein geloggter Traceback darf die URL nicht mitschleppen
+    fehler = _fehler(fake_sitzung, fall)
     assert fehler.value.__cause__ is None
     assert fehler.value.__context__ is None or fehler.value.__suppress_context__
 

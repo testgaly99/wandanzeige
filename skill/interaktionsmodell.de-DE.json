@@ -8,9 +8,14 @@
           "slots": [{"name": "filter", "type": "FILTER_TEXT"}],
           "samples": [
             "zeig die Züge",
+            "zeig mir die Züge",
+            "zeig alle Züge",
+            "zeig die Abfahrten",
             "zeig mir die Abfahrten",
-            "wann fährt der nächste Zug",
-            "wann fährt der nächste Bus",
+            "wann fährt der nächste {filter}",
+            "wann fährt die nächste {filter}",
+            "wann kommt der nächste {filter}",
+            "wann kommt die nächste {filter}",
             "zeig {filter}",
             "zeig mir {filter}",
             "Abfahrten {filter}"
@@ -40,9 +45,17 @@
             "ich will um {zeit} in {ziel} {zeitbezug}",
             "ich muss um {zeit} in {ziel} {zeitbezug}",
             "ich will am {datum} um {zeit} in {ziel} {zeitbezug}",
+            "ich muss um {zeit} in {ziel} {zeitbezug} wann muss ich los",
+            "ich muss um {zeit} bei {ziel} {zeitbezug}",
+            "ich muss um {zeit} bei {ziel} {zeitbezug} wann muss ich los",
+            "ich muss {datum} um {zeit} in {ziel} {zeitbezug}",
+            "ich muss {datum} um {zeit} in {ziel} {zeitbezug} wann muss ich los",
+            "ich muss {datum} um {zeit} bei {ziel} {zeitbezug}",
+            "ich muss {datum} um {zeit} bei {ziel} {zeitbezug} wann muss ich los",
             "wann fährt der nächste Zug nach {ziel}",
             "wann fährt die nächste nach {ziel}",
             "wann muss ich los um {zeit} in {ziel} zu {zeitbezug}",
+            "wann muss ich los um {zeit} bei {ziel} zu {zeitbezug}",
             "Verbindung nach {ziel}",
             "Verbindung {richtung} nach {ziel}",
             "wie komme ich von {ziel} {richtung}",
@@ -51,7 +64,10 @@
             "Route nach {ziel}",
             "Route nach {ziel} {zeitbezug} {zeit}",
             "Route nach {ziel} Ankunft {zeitbezug} {zeit}",
-            "Route {richtung} nach {ziel} {zeitbezug} {zeit}"
+            "Route {richtung} nach {ziel} {zeitbezug} {zeit}",
+            "Route bis {ziel}",
+            "Route bis {ziel} {zeitbezug} {zeit}",
+            "Route bis {ziel} Ankunft {zeitbezug} {zeit}"
           ]
         },
         {
@@ -66,7 +82,7 @@
         {
           "name": "RouteStarten",
           "slots": [],
-          "samples": ["starte die Route", "ja starte die Route", "los geht's", "Route starten", "warne mich vor der Abfahrt"]
+          "samples": ["starte die Route", "ja starte die Route", "los geht's", "Route starten", "Plan starten", "starte den Plan", "warne mich vor der Abfahrt"]
         },
         {
           "name": "RouteBeenden",
@@ -82,6 +98,8 @@
           "samples": [
             "warne mich vor der {linie} um {zeit}",
             "warne mich für die {linie} um {zeit}",
+            "warne mich vor dem {linie} um {zeit}",
+            "warne mich für den {linie} um {zeit}",
             "sag mir Bescheid wegen der {linie} um {zeit}",
             "überwache die {linie} um {zeit}"
           ]
@@ -130,7 +148,7 @@
         {
           "name": "PasswortZuruecksetzen",
           "slots": [],
-          "samples": ["Passwort zurücksetzen", "ich habe das Passwort vergessen", "neues Passwort"]
+          "samples": ["Passwort zurücksetzen", "Einstellungs-Passwort zurücksetzen", "Einstellungspasswort zurücksetzen", "ich habe das Passwort vergessen", "neues Passwort"]
         },
         {
           "name": "Auswahl",
@@ -157,10 +175,11 @@
         {
           "name": "FILTER_TEXT",
           "values": [
-            {"name": {"value": "nur Busse"}},
-            {"name": {"value": "nur Züge"}},
-            {"name": {"value": "nur Bus 999"}},
-            {"name": {"value": "nur S9"}}
+            {"name": {"value": "nur Busse", "synonyms": ["Bus", "Busse", "die Busse", "nur die Busse"]}},
+            {"name": {"value": "nur Züge", "synonyms": ["Zug", "nur die Züge"]}},
+            {"name": {"value": "nur S-Bahn", "synonyms": ["S-Bahn", "die S-Bahn", "nur die S-Bahn", "S-Bahnen", "die S-Bahnen", "nur S-Bahnen"]}},
+            {"name": {"value": "nur Bus 999", "synonyms": ["Bus 999", "999", "nur 999"]}},
+            {"name": {"value": "nur S9", "synonyms": ["S9", "die S9", "nur die S9", "S 9", "die S 9", "nur S 9"]}}
           ]
         },
         {
@@ -180,7 +199,7 @@
         {
           "name": "LINIE",
           "values": [
-            {"name": {"value": "S9"}},
+            {"name": {"value": "S9", "synonyms": ["S 9"]}},
             {"name": {"value": "999", "synonyms": ["Bus 999"]}}
           ]
         },

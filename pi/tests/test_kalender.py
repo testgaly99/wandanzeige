@@ -85,6 +85,24 @@ def run(c):
     return asyncio.run(c)
 
 
+def test_abgesagte_termine_verschwinden():  # D-180
+    """Einzeln, als ganze Serie und als einzelner Termin einer Serie; ein bestätigter Termin einer abgesagten Serie bleibt."""
+    def ev(*zeilen):
+        return "\r\n".join(("BEGIN:VEVENT", "DTSTAMP:20270101T000000Z", *zeilen, "END:VEVENT", ""))
+    serie = "RRULE:FREQ=DAILY;COUNT=3"
+    roh = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//test//DE\r\n"
+           + ev("UID:a", "DTSTART:20270302T100000Z", "STATUS:CANCELLED", "SUMMARY:abgesagt")
+           + ev("UID:b", "DTSTART:20270302T110000Z", "STATUS:confirmed", "SUMMARY:findet statt")
+           + ev("UID:s", "DTSTART:20270302T120000Z", serie, "SUMMARY:Serie")
+           + ev("UID:s", "RECURRENCE-ID:20270303T120000Z", "DTSTART:20270303T120000Z", "STATUS:cancelled", "SUMMARY:Serie")
+           + ev("UID:t", "DTSTART:20270302T130000Z", serie, "STATUS:CANCELLED", "SUMMARY:abgesagte Serie")
+           + ev("UID:t", "RECURRENCE-ID:20270304T130000Z", "DTSTART:20270304T140000Z", "STATUS:CONFIRMED", "SUMMARY:doch")
+           + "END:VCALENDAR\r\n").encode()
+    assert [(t.titel, lokal(t.beginn)) for t in termine([("K", roh)], date(2027, 3, 1), 7)] == [
+        ("findet statt", "2027-03-02 12:00"), ("Serie", "2027-03-02 13:00"), ("Serie", "2027-03-04 13:00"),
+        ("doch", "2027-03-04 15:00")]
+
+
 def test_hole_ics_ok(lade_fixture):
     a = _Attrappe([lade_fixture("kalender/syn_ganztags.ics")])
     assert run(hole_ics(_AttrappenSitzung(a), URL)).startswith(b"BEGIN:VCALENDAR")

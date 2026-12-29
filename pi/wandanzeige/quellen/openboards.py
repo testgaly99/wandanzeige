@@ -5,6 +5,7 @@ Ohne `transportTypes` liefert OpenBoards nur Schienenverkehr (Spezifikation); Bu
 nicht anfragbar, ein `BUS`-Eintrag wird trotzdem als "bus" gelesen.
 """
 import logging
+import re
 from datetime import timedelta
 
 import aiohttp
@@ -81,12 +82,19 @@ async def hole_abfahrten(sitzung, zugang: dict, station: str, jetzt) -> list[Abf
     return parse_abfahrten(antwort)
 
 
+def linie_norm(s: str) -> str:
+    """„s 9“, „S. 9“, „S-9“ → "S9": Alexa schreibt Liniennamen nicht immer wie die Quelle."""
+    return "".join(c for c in s if c not in " .-").upper()
+
+
 def filtere(abfahrten, linien, filter):
-    """filter: None (nur die gewählten Linien, leer = alle), "zug", "bus" oder eine Linie."""
-    if filter in (None, "zug", "bus"):
+    """filter: None (nur die gewählten Linien, leer = alle), "zug", "bus", "sbahn" oder eine Linie."""
+    if filter in (None, "zug", "bus", "sbahn"):
         aus = [a for a in abfahrten if not linien or a.linie in linien]
         if filter:
-            aus = [a for a in aus if a.art == filter]
+            aus = [a for a in aus if a.art == ("bus" if filter == "bus" else "zug")]
+        if filter == "sbahn":
+            aus = [a for a in aus if re.match(r"S\d", linie_norm(a.linie))]
     else:
-        aus = [a for a in abfahrten if a.linie == filter]
+        aus = [a for a in abfahrten if linie_norm(a.linie) == linie_norm(filter)]
     return sorted(aus, key=lambda a: a.soll.astimezone(UTC))

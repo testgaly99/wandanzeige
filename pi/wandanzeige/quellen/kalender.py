@@ -47,6 +47,8 @@ def _termine_einer_ics(name: str, roh: bytes, fenster: tuple[datetime, datetime]
             raise ValueError("kein VCALENDAR")
         aus = []
         for e in recurring_ical_events.of(kal).between(*fenster):
+            if str(e.get("STATUS", "")).strip().upper() == "CANCELLED":  # D-180: nur, was stattfindet
+                continue
             beginn, ganztags = _berlin(e.start)
             ende, _ = _berlin(e.end)
             aus.append(Termin(name, str(e.get("SUMMARY", "")).replace("\r", " ").replace("\n", " "),

@@ -209,15 +209,18 @@ def test_nicht_lesbares_weit_weg_zaehlt_nicht():
     assert len(termine([("K", roh)], date(2027, 3, 1), 7)) == 1 and kalender.ausgelassen["K"] == 0
 
 
-def test_abgesagte_termine_wie_pi():
-    """Die Pi-Fassung beachtet STATUS:CANCELLED nicht; hier genauso."""
+def test_abgesagte_termine_verschwinden_wie_am_pi():  # D-180
     roh = ics(["UID:a", "DTSTART:20270302T100000Z", "STATUS:CANCELLED", "SUMMARY:abgesagt"],
               ["UID:s", "DTSTART:20270302T120000Z", "RRULE:FREQ=DAILY;COUNT=2", "SUMMARY:Serie"],
               ["UID:s", "RECURRENCE-ID:20270303T120000Z", "DTSTART:20270303T120000Z", "STATUS:CANCELLED",
-               "SUMMARY:Serie abgesagt"])
+               "SUMMARY:Serie abgesagt"],
+              ["UID:t", "DTSTART:20270302T130000Z", "RRULE:FREQ=DAILY;COUNT=3", "STATUS:cancelled", "SUMMARY:ganz abgesagt"],
+              ["UID:t", "RECURRENCE-ID:20270304T130000Z", "DTSTART:20270304T140000Z", "STATUS:CONFIRMED", "SUMMARY:doch"])
     fenster = (date(2027, 3, 1), 7)
     assert vergleichbar(termine([("K", roh)], *fenster)) == vergleichbar(pi.termine([("K", roh)], *fenster))
-    assert len(termine([("K", roh)], *fenster)) == 3
+    assert [t.titel for t in termine([("K", roh)], *fenster)] == ["Serie", "doch"]
+    duenn = holen([roh])  # beim Laden darf STATUS nicht wegfallen
+    assert vergleichbar(termine([("K", duenn)], *fenster)) == vergleichbar(termine([("K", roh)], *fenster))
 
 
 def test_titel_und_zeitzonen_schreibweisen():

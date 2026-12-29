@@ -393,7 +393,7 @@ def test_ja_ohne_route_im_kern_sagt_es(tmp_path):  # I3: Merker da, Route aber w
 
 
 def test_alexa_nennt_veraltete_abfahrtsdaten(tmp_path, lade_fixture):  # I8a
-    from test_kern import OB
+    from test_kern import OB, hm
     a = _echt(tmp_path)
     a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
     asyncio.run(a.kern.zeige_abfahrten(None, datetime(2027, 3, 1, 7, 0, tzinfo=BERLIN)))
@@ -403,7 +403,7 @@ def test_alexa_nennt_veraltete_abfahrtsdaten(tmp_path, lade_fixture):  # I8a
 
 
 def test_alexa_ohne_cache_bei_toter_abfahrtsquelle_sagt_nicht_gerade_faehrt_nichts(tmp_path):  # I8a
-    from test_kern import OB
+    from test_kern import OB, hm
     a = _echt(tmp_path)
     a.sitz.antworte(OB, status=500)
     s = _echt_lauf("ZuegeZeigen", a)["sprache"]
@@ -412,7 +412,7 @@ def test_alexa_ohne_cache_bei_toter_abfahrtsquelle_sagt_nicht_gerade_faehrt_nich
 
 def _abfahrten_dann_ausfall(tmp_path, lade_fixture):
     """07:00 OpenBoards gesund, danach Status 500 (I8a, R11)."""
-    from test_kern import OB
+    from test_kern import OB, hm
     a = _echt(tmp_path, itin_a("07:25"))
     a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
     asyncio.run(a.kern.zeige_abfahrten(None, datetime(2027, 3, 1, 7, 0, tzinfo=BERLIN)))
@@ -444,7 +444,7 @@ def test_alexa_nennt_ausfall_auch_bei_laufender_warnung(tmp_path, lade_fixture):
 
 
 def test_alexa_gesunde_quelle_bei_offener_route_nennt_abfahrten(tmp_path, lade_fixture):  # I8a (iii), R11
-    from test_kern import OB
+    from test_kern import OB, hm
     a = _echt(tmp_path, itin_a("07:25"))
     a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
     _echt_lauf("RouteFrage", a, {"ziel": "Musterhausen"}, datetime(2027, 3, 1, 7, 5, tzinfo=BERLIN))
@@ -547,12 +547,20 @@ DESIGN_SAETZE = [
     ("Route starten", "RouteStarten"),
     ("warne mich für die S9 um 7:27", "Warnung"),
     ("Urlaub bis Sonntag", "Pause"), ("morgen keine Fahrt", "Pause"),
+    ("zeig nur S-Bahn", "ZuegeZeigen"), ("zeig nur S 9", "ZuegeZeigen"),  # D-52
+    ("Ich muss um 13 Uhr bei Testdorf sein, wann muss ich los?", "RouteFrage"), ("Plan starten", "RouteStarten"),  # D-53
+    ("Route bis Testdorf, Ankunft bis 14 Uhr", "RouteFrage"),  # D-129
+    ("Einstellungs-Passwort zurücksetzen", "PasswortZuruecksetzen"),  # §9
 ]
 EIGENE_SAETZE = [
     ("wie komme ich von Testdorf nach zuhause", "RouteFrage"),
     ("Verbindung von Testdorf nach zuhause", "RouteFrage"),
     ("ich bin in Testdorf wie komme ich nach zuhause", "RouteFrage"),
     ("wie komme ich nach Testdorf", "RouteFrage"),
+    ("ich muss morgen um 13 Uhr bei Testdorf sein", "RouteFrage"), ("Route bis Testdorf", "RouteFrage"),
+    ("wann fährt der nächste Bus", "ZuegeZeigen"), ("wann fährt der nächste Zug", "ZuegeZeigen"),
+    ("wann fährt die nächste S-Bahn", "ZuegeZeigen"), ("zeig die S9", "ZuegeZeigen"),
+    ("warne mich vor dem Bus 999 um 7:27", "Warnung"), ("starte den Plan", "RouteStarten"),
     ("wie komme ich von zuhause nach Testdorf", "RouteFrage"),
     ("Montag keine Fahrt", "Pause"), ("Montag fahre ich nicht", "Pause"),
     ("Urlaub bis Freitag", "Pause"), ("Pause beenden", "PauseBeenden"),
@@ -564,6 +572,32 @@ EIGENE_SAETZE = [
 def test_design_beispielsaetze_haben_ein_muster(satz, intent):  # I9
     assert _passt(satz, intent), satz
 
+
+
+def test_unbekannter_filter_steht_nicht_in_der_antwort(tmp_path, lade_fixture):
+    from test_kern import OB, hm
+    a = _echt(tmp_path)
+    a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
+    s = _echt_lauf("ZuegeZeigen", a, {"filter": "Regionalzug"}, hm(7, 0))["sprache"]
+    assert s.startswith("Die nächsten Abfahrten: ") and "999" in s
+    assert _echt_lauf("ZuegeZeigen", a, {"filter": "nur Busse"}, hm(7, 0))["sprache"].startswith("Nur Busse: ")
+
+
+def test_naechster_bus_zeigt_nur_busse_und_die_zuege_alles():
+    z = next(i for i in _modell()["intents"] if i["name"] == "ZuegeZeigen")
+    # ein Mustersatz ohne Platzhalter zeigt alle Linien: „der nächste Bus“ darf keiner sein, „die Züge“ muss einer sein
+    assert {"zeig die Züge", "zeig mir die Züge", "zeig alle Züge", "zeig die Abfahrten"} <= set(z["samples"])
+    assert not [s for s in z["samples"] if "nächste" in s and "{filter}" not in s]
+    f = {v["name"]["value"]: v["name"].get("synonyms", []) for t in _modell()["types"] if t["name"] == "FILTER_TEXT"
+         for v in t["values"]}
+    assert "Bus" in f["nur Busse"] and "Zug" in f["nur Züge"] and "S-Bahn" in f["nur S-Bahn"]
+    assert not {"Züge", "die Züge"} & {s for syn in f.values() for s in syn}
+
+
+def test_werte_je_slot_typ_sind_eindeutig():
+    for t in _modell()["types"]:
+        w = [x.lower() for v in t["values"] for x in [v["name"]["value"], *v["name"].get("synonyms", [])]]
+        assert len(w) == len(set(w)), t["name"]
 
 
 def test_zurueck_dreht_die_richtung_nicht_um():  # I9

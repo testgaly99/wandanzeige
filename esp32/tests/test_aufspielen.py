@@ -2,6 +2,7 @@
 import hashlib
 import json
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,15 +11,13 @@ import emu
 
 sys.path.append(str(emu.ORDNER / "pylib"))
 pytest.importorskip("littlefs", reason="littlefs-python fehlt: pip install -r requirements-aufspielen.txt")
-S3 = aufspielen.BOARDS["s3"]
 FIRMWARE = b"\xe9FIRMWARE"
 GEHEIM = "test-pass-äöü"
 
 
 @pytest.fixture
 def ordner(tmp_path, monkeypatch):
-    monkeypatch.setattr(aufspielen, "BOARDS", {n: b._replace(firmware="fw.bin", sha256=hashlib.sha256(FIRMWARE).hexdigest())
-                                               for n, b in aufspielen.BOARDS.items()})
+    monkeypatch.setattr(aufspielen, "SHA256", hashlib.sha256(FIRMWARE).hexdigest())
     (tmp_path / "fw.bin").write_bytes(FIRMWARE)
     (tmp_path / "wlan.json").write_text(json.dumps({"name": "test-netz", "passwort": GEHEIM}), encoding="utf-8")
     return tmp_path
@@ -28,10 +27,9 @@ def ordner(tmp_path, monkeypatch):
 def board(monkeypatch):
     """Ersetzt esptool: `flash` ist der Inhalt des Boards."""
     class Board:
-        flash, rufe, kaputt = b"\xff" * S3.groesse, [], False
+        flash, rufe, kaputt = b"\xff" * aufspielen.FLASH, [], False
 
-        def __call__(self, chip, port, *args):
-            assert chip == "esp32s3"
+        def __call__(self, port, *args):
             self.rufe.append((port, args[0]))
             if self.kaputt and args[0] == "write-flash":
                 raise SystemExit("esptool ist gescheitert")
@@ -49,8 +47,8 @@ def board(monkeypatch):
     return b
 
 
-def lauf(ordner, *args, board="s3"):
-    aufspielen.main(["--board", board, "--firmware", str(ordner / "fw.bin"), *args])
+def lauf(ordner, *args):
+    aufspielen.main(["--firmware", str(ordner / "fw.bin"), *args])
 
 
 def dateien(flash):
@@ -79,7 +77,7 @@ def test_neues_programm_behaelt_die_daten(ordner, board, capsys):
     lauf(ordner, "--wlan", str(ordner / "wlan.json"), "--port", "COM9")
     d = dateien(board.flash)
     d.update({"daten/einstellungen.json": b'{"fussweg_min": 9}', "daten/zustand.json.kaputt": b"x", "app/alt.py": b"weg"})
-    board.flash = aufspielen.baue_abbild(FIRMWARE, d, S3)
+    board.flash = aufspielen.baue_abbild(FIRMWARE, d)
     lauf(ordner, "--port", "COM9")  # ohne --wlan: die gespeicherten Zugangsdaten bleiben
     neu = dateien(board.flash)
     assert neu["daten/einstellungen.json"] == b'{"fussweg_min": 9}' and neu["daten/zustand.json.kaputt"] == b"x"
@@ -94,14 +92,14 @@ def test_kaputte_zugangsdatei_wird_beiseitegelegt(ordner, board, capsys, kaputt)
     lauf(ordner, "--wlan", str(ordner / "wlan.json"), "--port", "COM9")
     d = dateien(board.flash)
     d.update({"daten/geheimnisse.json": kaputt, "daten/einstellungen.json": b'{"fussweg_min": 9}'})
-    board.flash = aufspielen.baue_abbild(FIRMWARE, d, S3)
+    board.flash = aufspielen.baue_abbild(FIRMWARE, d)
     lauf(ordner, "--port", "COM9")
     neu = dateien(board.flash)
     assert "daten/geheimnisse.json" not in neu and neu["daten/geheimnisse.json.kaputt"] == kaputt
     assert neu["daten/einstellungen.json"] == b'{"fussweg_min": 9}' and "daten/wlan.json" in neu
     assert "Passwort" in capsys.readouterr().out
     neu["daten/geheimnisse.json"] = b'{"ics_1": "test-token-123"}'
-    board.flash = aufspielen.baue_abbild(FIRMWARE, neu, S3)
+    board.flash = aufspielen.baue_abbild(FIRMWARE, neu)
     lauf(ordner, "--port", "COM9")
     assert dateien(board.flash)["daten/geheimnisse.json"] == b'{"ics_1": "test-token-123"}'  # heile bleiben
     aus = capsys.readouterr().out
@@ -109,7 +107,7 @@ def test_kaputte_zugangsdatei_wird_beiseitegelegt(ordner, board, capsys, kaputt)
 
 
 def test_fremder_inhalt_gilt_als_leer_ein_kaputtes_dateisystem_nicht(ordner, board):
-    board.flash = b"\x12\x34" * (S3.groesse // 2)  # Werksprogramm des Herstellers
+    board.flash = b"\x12\x34" * (aufspielen.FLASH // 2)  # Werksprogramm des Herstellers
     lauf(ordner, "--wlan", str(ordner / "wlan.json"), "--port", "COM9")
     kaputt = bytearray(board.flash)
     for block in (0, 1):  # Kennung noch da, Rest zerstört: darin können Daten des Nutzers stecken
@@ -155,24 +153,16 @@ def test_falsche_firmware_wird_abgelehnt(ordner):
         lauf(ordner, "--abbild", str(ordner / "a.bin"))
 
 
-def test_p4_hat_andere_adressen(ordner):
-    lauf(ordner, "--wlan", str(ordner / "wlan.json"), "--abbild", str(ordner / "a.bin"), board="p4")
-    a = (ordner / "a.bin").read_bytes()
-    assert len(a) == 32 * 1024 * 1024 and a.index(FIRMWARE) == 0x2000
-    assert dateien(a)["main.py"] == aufspielen.MAIN
-
-
-def test_ohne_geprüfte_firmware_klare_meldung(tmp_path):
-    (tmp_path / "fw.bin").write_bytes(FIRMWARE)
-    with pytest.raises(SystemExit, match="Board p4 ist noch keine geprüfte Firmware"):
-        aufspielen.main(["--firmware", str(tmp_path / "fw.bin"), "--abbild", str(tmp_path / "a.bin")])
-    assert not (tmp_path / "a.bin").exists()
-
-
-@pytest.mark.parametrize("board", aufspielen.BOARDS.values(), ids=list(aufspielen.BOARDS))
-def test_zu_grosse_firmware_ueberschreibt_kein_dateisystem(board):
+def test_zu_grosse_firmware_ueberschreibt_kein_dateisystem():
     with pytest.raises(ValueError):
-        aufspielen.baue_abbild(b"x" * (aufspielen.ANFANG + 1 - board.adresse), {}, board)
+        aufspielen.baue_abbild(b"x" * (aufspielen.ANFANG + 1), {})
+
+
+def test_esptool_bekommt_den_richtigen_chip(monkeypatch):
+    rufe = []
+    monkeypatch.setattr(aufspielen.subprocess, "run", lambda befehl: rufe.append(befehl) or SimpleNamespace(returncode=0))
+    aufspielen._esptool("COM5", "write-flash", "0x0", "a.bin")
+    assert rufe[0][1:] == ["-m", "esptool", "--chip", "esp32s3", "--port", "COM5", "--baud", "921600", "write-flash", "0x0", "a.bin"]
 
 
 def test_vom_board_beschriebenes_dateisystem_ist_lesbar():

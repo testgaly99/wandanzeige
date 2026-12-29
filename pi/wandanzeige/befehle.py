@@ -110,7 +110,7 @@ async def _zuege_zeigen(b, kern, jetzt):
         if stand is None:
             return _antwort(b, "Gerade keine aktuelle Verbindung zu den Abfahrtsdaten.")
         return _antwort(b, f"Die Abfahrtsdaten sind von {stand:%H:%M}, gerade keine aktuelle Verbindung.")
-    return _antwort(b, abfahrten_satz(liste, f))
+    return _antwort(b, abfahrten_satz(liste, f if getattr(kern, "filter", f) else None))  # FakeKern hat kein `filter`
 
 
 async def _ausblenden(b, kern, jetzt):

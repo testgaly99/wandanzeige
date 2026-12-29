@@ -171,7 +171,8 @@ def test_einstellungen_pruefen(mpy):
 def test_sprachfilter(mpy):
     liste = [None, "", " ", "nur Busse", "NUR ZÜGE", "nur S9", "nur Bus 999", "Bus 999", "bus", "Zug S9",
              "x-bus Musterhausen Nord", "Bus/Bus Musterhausen Nord", "Omnibus 999 Musterhausen", "Linie 999", "nur linie S9", "Busse", "nurbus 9", "nur Bus Bahnhof", "Buslinie 9",
-             "nur Bus 999 Musterhausen", "nur Zug S9 Musterhausen", "nur  zug   9"]
+             "nur Bus 999 Musterhausen", "nur Zug S9 Musterhausen", "nur  zug   9",
+             "die Züge", "alle Züge", "S-Bahn S9", "S-Bahn 9", "Buslinie 999", "Bahn", "Regionalzug", "U7", "X 90", "nur S-Bahn", "s. bahn", "S-Bahnen", "nur die Busse", "nur S 9", "s. 9", "die s9", "nur Linie S 9", "bus x 99", "S-Bahn Musterhausen"]
     assert mpy("kleines", "filter_formen", liste) == soll(kleines.filter_formen(liste))
 
 

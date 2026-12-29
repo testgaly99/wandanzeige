@@ -32,6 +32,7 @@ from .pixoo_bild import rendere_schritte
 from .modelle import (BERLIN, UTC, Abfahrt, Abschnitt, Ansicht, KontingentErschoepft, Ort, Status,
                       Verbindung, losgehzeit, status_aus, status_text, zu_berlin)
 from .quellen import QuelleFehler
+from .quellen.openboards import linie_norm
 from .quellen.transitous import VERSION, user_agent
 from .ueberwachung import pruefe
 from .warnungen import (HINWEIS_VOICE_MONKEY, UeberwachteFahrt, _finde, _kaputt, _schluessel, bewerte,
@@ -138,15 +139,26 @@ class Route:
                    _v_aus(d["plan_a"]), _v_aus(d["plan_b"]), zu_berlin(d["erfolg"]))
 
 
+_FILTERWORT = {"BUS": "bus", "BUSSE": "bus", "ZUG": "zug", "ZÜGE": "zug", "ZUEGE": "zug", "BAHN": "zug", "SBAHN": "sbahn",
+               "SBAHNEN": "sbahn"}
+
+
 def _filter_norm(f) -> Optional[str]:
-    """Sprachfilter (Kanonwerte von FILTER_TEXT) in die Form von `filtere`: „nur Busse“ → "bus", „nur Bus 999“ → "999"."""
-    if not f or not f.strip():
+    """Sprachfilter (Kanonwerte von FILTER_TEXT) in die Form von `filtere`: „nur Busse“ → "bus", „nur Bus 999“ → "999".
+    Fremde Wörter filtern nicht, sonst hieße es „Gerade fährt nichts“, obwohl etwas fährt."""
+    s = (f or "").strip()
+    if s.lower() == "die züge":  # der Hauptbefehl „zeig die Züge“: alle Linien, nicht nur Züge
         return None
-    s = re.sub(r"^[Nn][Uu][Rr]\s+", "", f.strip())  # ohne Flags und Vorausschau: MicroPythons re kann beides nicht
-    m = re.match(r"(?:[Bb][Uu][Ss]|[Zz][Uu][Gg]|[Ll][Ii][Nn][Ii][Ee])\s+(\S*\d)", s)
-    if m:  # nur vor einer Liniennummer
-        s = s[len(m.group(0)) - len(m.group(1)):]
-    return {"bus": "bus", "busse": "bus", "zug": "zug", "züge": "zug", "zuege": "zug"}.get(s.lower(), s)
+    for wort in ("nur ", "die ", "den "):
+        if s.lower().startswith(wort):
+            s = s[len(wort):].strip()
+    s = linie_norm(s)
+    if s in _FILTERWORT:
+        return _FILTERWORT[s]
+    m = re.match(r"(SBAHN|BUSLINIE|LINIE|BUS|ZUG)?([A-Z]*\d+[A-Z]?)$", s)  # MicroPythons re kennt keine Flags
+    if not m:
+        return None
+    return "S" + m.group(2) if m.group(1) == "SBAHN" and m.group(2)[0] != "S" else m.group(2)
 
 
 def _filter_art(f) -> Optional[str]:
@@ -935,8 +947,8 @@ class Kern:
     async def warne_fuer(self, linie, zeit: time, jetzt) -> bool:
         await self._hole_abfahrten_alle(jetzt)
         wunsch = zeit.replace(second=0, microsecond=0)
-        a = next((x for x in self._abfahrten_liste(jetzt) if x.linie.casefold() == linie.strip().casefold()
-                  and x.soll.astimezone(BERLIN).time().replace(second=0, microsecond=0, tzinfo=None) == wunsch), None)
+        a = next((x for x in self.q.openboards.filtere(self._abfahrten_liste(jetzt), (), _filter_norm(linie) or linie)
+                  if x.soll.astimezone(BERLIN).time().replace(second=0, microsecond=0, tzinfo=None) == wunsch), None)
         if a is None:
             return False
         fid = f"befehl:{a.fahrt_id}"
@@ -1172,7 +1184,7 @@ class Kern:
                     "status_text": status_text(a.status, a.soll, a.ist), "gleis": a.gleis,
                     "position": None}  # Fahrzeug auf der Strecke: noch keine Quelle (Aufgabe 7)
         liste = self._abfahrten_liste(jetzt, self.filter)
-        text = {"bus": "nur Busse", "zug": "nur Züge"}.get(self.filter, f"nur {self.filter}") if self.filter else None
+        text = {"bus": "nur Busse", "zug": "nur Züge", "sbahn": "nur S-Bahn"}.get(self.filter, f"nur {self.filter}") if self.filter else None
         if self.filter and any(c.isdigit() for c in self.filter):  # D-106: Liniennummer mit Verkehrsmittel
             art = self.filter_art or (liste[0].art if liste else None)
             if art:

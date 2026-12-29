@@ -280,7 +280,13 @@ def test_zeige_abfahrten_zug_und_vertrag(tmp_path, lade_fixture, anzeige_vertrag
     (None, ["syn-3"], "nur Busse"),  # None: der Vertragswert aus befehl_abfahrten.json („nur Busse“)
     ("nur Bus 999", ["syn-3"], "nur Bus 999"), ("NUR bus 999", ["syn-3"], "nur Bus 999"), ("nur 999", ["syn-3"], "nur Bus 999"),
     ("nur Linie S9", ["syn-1", "syn-2"], "nur Zug S9"), ("nur Zug S9", ["syn-1", "syn-2"], "nur Zug S9"), ("nur 998", [], "nur 998"),
-    ("nur S9", ["syn-1", "syn-2"], "nur Zug S9"), ("nur Züge", ["syn-1", "syn-2"], "nur Züge")])
+    ("nur S9", ["syn-1", "syn-2"], "nur Zug S9"), ("nur Züge", ["syn-1", "syn-2"], "nur Züge"),
+    ("nur S-Bahn", ["syn-1", "syn-2"], "nur S-Bahn"), ("s. bahn", ["syn-1", "syn-2"], "nur S-Bahn"),  # D-52
+    ("S-Bahnen", ["syn-1", "syn-2"], "nur S-Bahn"), ("nur die Busse", ["syn-3"], "nur Busse"), ("Bus", ["syn-3"], "nur Busse"),
+    ("nur S 9", ["syn-1", "syn-2"], "nur Zug S9"), ("s. 9", ["syn-1", "syn-2"], "nur Zug S9"),
+    ("die s9", ["syn-1", "syn-2"], "nur Zug S9"), ("nur Linie S 9", ["syn-1", "syn-2"], "nur Zug S9"),
+    ("die S-Bahn S9", ["syn-1", "syn-2"], "nur Zug S9"), ("S-Bahn 9", ["syn-1", "syn-2"], "nur Zug S9"),
+    ("Buslinie 999", ["syn-3"], "nur Bus 999"), ("Bahn", ["syn-1", "syn-2"], "nur Züge")])
 def test_sprachfilter_in_kanonform_findet_die_passenden(tmp_path, lade_fixture, filter, ids, chip):  # A4.4 I2
     if filter is None:
         filter = lade_fixture("vertrag/befehl_abfahrten.json")["slots"]["filter"]
@@ -288,6 +294,15 @@ def test_sprachfilter_in_kanonform_findet_die_passenden(tmp_path, lade_fixture, 
     a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
     assert [x.fahrt_id for x in r(a.kern.zeige_abfahrten(filter, hm(7, 0)))] == ids
     assert a.kern.anzeige_daten(hm(7, 0))["abfahrten"]["filter_text"] == chip
+
+
+# Alexa schickt bei Unbekanntem das gesprochene Wort. Nie „fährt nichts“, nur weil ein Wort fremd ist; „die Züge“ ist der Hauptbefehl.
+@pytest.mark.parametrize("wort", ["die Züge", "alle Züge", "die Abfahrten", "Regionalzug", "Zug nach Testdorf", "Bus 999 nach Testdorf"])
+def test_unbekannter_filter_zeigt_alle_linien(tmp_path, lade_fixture, wort):
+    a = Aufbau(tmp_path)
+    a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
+    assert len(r(a.kern.zeige_abfahrten(wort, hm(7, 0)))) == 3
+    assert a.kern.anzeige_daten(hm(7, 0))["abfahrten"]["filter_text"] is None
 
 
 def stoptimes_bus():
@@ -697,7 +712,10 @@ def test_warne_fuer_findet_abfahrt_ueber_die_tafel(tmp_path, lade_fixture):
     assert r(a.kern.warne_fuer("S9", time(7, 10), hm(7, 0))) is True
     assert [f.id for f in a.kern.fahrten] == ["befehl:syn-1"]
     assert r(a.kern.warne_fuer("S9", time(7, 11), hm(7, 0))) is False
-    assert r(a.kern.warne_fuer("S9", time(7, 10), hm(7, 0))) is True and len(a.kern.fahrten) == 1
+    for linie in ("S9", "s 9", "S. 9", "S-Bahn"):  # Alexa schreibt Liniennamen unterschiedlich
+        assert r(a.kern.warne_fuer(linie, time(7, 10), hm(7, 0))) is True and len(a.kern.fahrten) == 1
+    for linie in ("Bus 999", "Regionalzug"):  # nie vor irgendeiner Fahrt zur selben Zeit warnen
+        assert r(a.kern.warne_fuer(linie, time(7, 10), hm(7, 0))) is False
 
 
 # --- Zustand, Kontingente, Schlaf ---------------------------------------------------
