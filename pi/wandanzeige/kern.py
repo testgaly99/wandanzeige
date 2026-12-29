@@ -43,6 +43,7 @@ log = logging.getLogger(__name__)
 INTERVALL_S = {"abfahrten": 60, "kalender": 15 * 60, "todos": 5 * 60, "route": 5 * 60}
 KALENDER_GRENZE_MIN, TODOS_GRENZE_MIN, WARNUNG_GRENZE_MIN = 30, 10, 6  # Startwerte (2x Takt, 5-Min.-Raster + Puffer)
 KALENDER_TAGE = 7
+KALENDER_NACH_FEHLER = timedelta(minutes=5)  # sonst bliebe er nach einem Aussetzer eine Viertelstunde leer
 ANZAHL = {"klein": 3, "mittel": 5, "gross": 8}
 WETTER_ABSTAND, WETTER_NACH_FEHLER = timedelta(minutes=30), timedelta(minutes=10)  # ab dem letzten Versuch
 WETTER_GILT = timedelta(hours=2)  # danach lieber kein Wetter als altes
@@ -549,6 +550,8 @@ class Kern:
             self._erfolg["kalender"] = jetzt
         if not schlecht:
             self._ausfall_seit.pop("kalender", None)
+        else:
+            self._letzter["kalender"] = _u(jetzt) - timedelta(seconds=INTERVALL_S["kalender"]) + KALENDER_NACH_FEHLER
 
     async def _hole_todos(self, jetzt):
         try:

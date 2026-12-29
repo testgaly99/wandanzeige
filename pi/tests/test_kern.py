@@ -831,6 +831,32 @@ def test_kalender_kaputt_alter_stand_bleibt(tmp_path, lade_fixture):
     assert "Wochenrunde" in [t["titel"] for t in k["daten"]["termine"]]
 
 
+def test_kalender_nach_fehlschlag_in_5_statt_15_min_wieder(tmp_path, lade_fixture):
+    """Sonst bliebe der Kalender nach einem Aussetzer beim Start eine Viertelstunde leer."""
+    a = kalender_aufbau(tmp_path, lade_fixture)
+    a.sitz.antworte(K2, status=500)
+    r(a.kern.takt(hm(7, 0)))
+    r(a.kern.takt(hm(7, 4, 59)))
+    assert len(a.sitz.urls(K2)) == 1
+    a.sitz.antworte(K2, daten=lade_fixture("kalender/syn_ganztags.ics"))
+    r(a.kern.takt(hm(7, 5)))
+    assert len(a.sitz.urls(K2)) == 2 and a.kern.anzeige_daten(hm(7, 5, 1))["hinweis"] is None
+    r(a.kern.takt(hm(7, 19, 59)))  # nach dem Erfolg gilt wieder der normale Abstand
+    assert len(a.sitz.urls(K2)) == 2
+    r(a.kern.takt(hm(7, 20)))
+    assert len(a.sitz.urls(K2)) == 3
+
+
+def test_kalender_nach_fehlschlag_auch_in_der_umstellungsnacht_5_min(tmp_path, lade_fixture):
+    a = kalender_aufbau(tmp_path, lade_fixture)
+    a.sitz.antworte(K2, status=500)
+    t = datetime(2027, 10, 31, 2, 5, fold=1, tzinfo=BERLIN).astimezone(UTC)
+    r(a.kern._hole_kalender(t.astimezone(BERLIN)))
+    for minuten, faellig in ((4, False), (5, True)):
+        jetzt = (t + timedelta(minutes=minuten)).astimezone(BERLIN)
+        assert brauche_abruf("kalender", Ansicht.DASHBOARD, a.kern._letzter["kalender"], jetzt, STANDARD) is faellig
+
+
 def test_ausgelassene_termine_stehen_im_hinweis_und_rechnen_gibt_ab(tmp_path, lade_fixture, anzeige_vertrag):
     """Die Fassung für den ESP32 lässt aus, was sie nicht sicher lesen kann, und rechnet in Schritten (`termine_async`)."""
     a = kalender_aufbau(tmp_path, lade_fixture)
