@@ -495,12 +495,12 @@ def test_termine_async_liefert_dasselbe_und_gibt_ab(erzeugte):
         asyncio.run(kalender.termine_async([("K", b"<html>")], date(2027, 3, 1), 7))
 
 
-def test_zeitgrenze_25_s():
+def test_zeitgrenze_120_s():
     gesehen = []
     a = kalender_mp.Antwort([b"BEGIN:VCALENDAR\nEND:VCALENDAR\n"])
     a.get = lambda url, **kw: gesehen.append(kw["timeout"].total) or a
     asyncio.run(hole_ics(a, URL))
-    assert gesehen == [25]
+    assert gesehen == [120]
 
 
 @pytest.mark.parametrize("beginn,regel_", [

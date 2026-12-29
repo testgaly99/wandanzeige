@@ -19,7 +19,7 @@ ANDERSWO = {
     "test_anzeige_browser": "braucht Chromium: test_seite_browser.py", "test_einstellungen_browser": "braucht Chromium: test_seite_browser.py",
 }
 DATEIEN = sorted(p.stem for p in uebersetzt.PI.glob("test_*.py"))
-AUSNAHMEN_ZAHL = 11
+AUSNAHMEN_ZAHL = 12
 
 
 def test_jede_testdatei_vom_pi_ist_zugeordnet():

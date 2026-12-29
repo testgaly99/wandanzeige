@@ -88,6 +88,7 @@ def starte(ordner, sitzung, uhr, *, quellen=None, ausgaenge=echte_ausgaenge, pix
     """Lädt den Kern aus `ordner` und startet Takt und Brücke. Die Uhr gilt als nicht gestellt, bis `uhr.halte` es sagt."""
     kern = Kern.laden(ordner, quellen or echte_quellen(), ausgaenge, False, sitzung=sitzung, pixoo=pixoo or Pixoo(),
                       einstellungen_url=einstellungen_url)
+    kern.kalender_nebenher = True
     return Lauf(kern, uhr, takt_s, fuettere, verbinde)
 
 

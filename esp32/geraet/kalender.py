@@ -716,9 +716,9 @@ async def hole_ics(sitzung, url):
     Zeile, denn hier läuft die Frist; genau gelesen wird erst in termine_async."""
     fehler = None
     try:
-        # 25 s statt 15, weil beim Laden gesiebt wird; mehr hält den Takt an, bis der Wächter neu startet
+        # 120 s: läuft neben dem Takt (kern.kalender_nebenher) und bekommt nur die Rechenzeit, die andere Aufgaben übrig lassen
         async with sitzung.get(url, headers={"User-Agent": "wandanzeige/" + VERSION},
-                               timeout=aiohttp.ClientTimeout(total=25)) as r:
+                               timeout=aiohttp.ClientTimeout(total=120)) as r:
             r.raise_for_status()
             if r.status != 200:
                 raise QuelleFehler("Kalender: HTTP %d" % r.status)

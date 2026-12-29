@@ -38,6 +38,7 @@ AUSNAHMEN = {  # Test -> Grund, warum er für den Chip nicht gilt; test_pi_suite
     "test_marke_bleibt_wenn_das_umbenennen_scheitert": "schreibt anders: test_start.test_abbruch_nach_jedem_schreibschritt",
     "test_hole_ics_bricht_bei_zu_viel_Inhalt_ab_ohne_den_Rest_zu_laden": "Grenze steht in geraet/kalender.py: test_kalender.py",
     "test_hole_ics_bricht_bei_grosser_content_length_sofort_ab": "Grenze steht in geraet/kalender.py: test_kalender.py",
+    "test_haengende_dienste_halten_den_takt_nie_lange_auf[im_takt]": "am Chip läuft der Kalender nebenher (main.starte): Fall [nebenher]",
     **{f"test_fehler_ohne_ursache_im_protokoll[fall{n}]": KEINE_KETTE for n in range(2, 7)},
 }
 

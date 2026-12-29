@@ -209,6 +209,8 @@ class Kern:
         self._pixoo_bilder = (None, None)  # (Daten und Kürzel, Einzelbilder): gleiche Daten nicht neu malen
         self._himmel_je_minute = (None, None)  # ((Minute, Ort), Wert): die Rechnung dauert auf dem ESP32
         self._pixoo_aufgabe = None  # sendet neben dem Takt: eine bewegte Ansicht dauert am Gerät 12 s
+        self.kalender_nebenher = False  # True am ESP32: Laden und Rechnen dauern dort Minuten, der Takt darf nicht warten
+        self._kalender_aufgabe = None
         self._pixoo_vor = []  # einmalige Aufrufe, vor dem nächsten Bild (Summer, alte Tafel aus)
         self._pixoo_soll = None  # neuester Auftrag (jetzt, Adresse, Token, (Daten, Kürzel)); ältere zählen nicht mehr
         self._letzter, self._erfolg, self._ausfall_seit = {}, {}, {}
@@ -307,10 +309,10 @@ class Kern:
         return self._sitzung
 
     async def schliesse(self):
-        a = self._pixoo_aufgabe
-        if a is not None and not a.done():
-            a.cancel()
-            await asyncio.gather(a, return_exceptions=True)
+        for a in (self._pixoo_aufgabe, self._kalender_aufgabe):
+            if a is not None and not a.done():
+                a.cancel()
+                await asyncio.gather(a, return_exceptions=True)
         if self._sitzung is not None and hasattr(self._sitzung, "close"):
             await self._sitzung.close()
 
@@ -440,6 +442,11 @@ class Kern:
                 ("route", self._hole_route, self.route is not None))
         for q, hole, konfiguriert in plan:
             if konfiguriert and not self._spaet() and brauche_abruf(q, a, self._letzter.get(q), jetzt, e):
+                if q == "kalender" and self.kalender_nebenher:
+                    if self._kalender_aufgabe is None or self._kalender_aufgabe.done():
+                        self._letzter[q] = jetzt
+                        self._kalender_aufgabe = asyncio.create_task(hole(jetzt))
+                    continue
                 self._letzter[q] = jetzt
                 await hole(jetzt)
 

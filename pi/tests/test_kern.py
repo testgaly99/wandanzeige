@@ -2455,10 +2455,10 @@ def test_zeichnen_und_takt_geben_zwischendurch_ab(tmp_path):
 
 # --- Hängende Dienste: Dringendes wartet nicht -------------------------------------------------
 class HaengendeSitzung:
-    """Jeder Abruf läuft in seine Zeitgrenze; die Zeit vergeht nur in `uhr`."""
+    """Jeder Abruf läuft in seine Zeitgrenze; die Zeit vergeht nur in `uhr`. Abrufe aus `nebenher` warten, ohne sie zu stellen."""
 
-    def __init__(self, uhr):
-        self.uhr, self.urls = uhr, []
+    def __init__(self, uhr, nebenher=()):
+        self.uhr, self.urls, self.nebenher = uhr, [], nebenher
 
     def get(self, url, timeout=None, **_):
         return _Haengt(self, url, timeout)
@@ -2471,16 +2471,20 @@ class _Haengt:
 
     async def __aenter__(self):
         self.s.urls.append((self.url, self.s.uhr[0]))
-        self.s.uhr[0] += self.t
+        bis = self.s.uhr[0] + self.t
+        while self.url in self.s.nebenher and self.s.uhr[0] < bis:
+            await asyncio.sleep(0)
+        self.s.uhr[0] = max(self.s.uhr[0], bis)
         raise TimeoutError
 
     async def __aexit__(self, *_):
         pass
 
 
-def test_haengende_dienste_halten_den_takt_nie_lange_auf(tmp_path, monkeypatch):
+@pytest.mark.parametrize("nebenher", [False, True], ids=["im_takt", "nebenher"])
+def test_haengende_dienste_halten_den_takt_nie_lange_auf(tmp_path, monkeypatch, nebenher):
     """Der ESP32 startet neu, wenn ein Takt 120 s dauert. Alle Dienste hängen, drei Fahrten: trotzdem kurze Takte, jede
-    Warnung wird rechtzeitig versucht, und auch Kalender und Aufgaben kommen dran."""
+    Warnung wird rechtzeitig versucht, und auch Kalender und Aufgaben kommen dran. Am ESP32 läuft der Kalender nebenher."""
     from wandanzeige import kern as modul
     a = route_gestartet(tmp_path, geheim={"ics_1": K1, "ics_2": K2, "todoist_token": "test-token"},
                         einst={"todoist_projekt": "Wand"})
@@ -2491,7 +2495,8 @@ def test_haengende_dienste_halten_den_takt_nie_lange_auf(tmp_path, monkeypatch):
         f.id = f"fahrt{n}"
         k.fahrten.append(f)
         k.starts[f.id] = dict(k.starts[erste.id])
-    k._sitzung, versucht = HaengendeSitzung(uhr), []
+    k.kalender_nebenher = nebenher
+    k._sitzung, versucht = HaengendeSitzung(uhr, (K1, K2) if nebenher else ()), []
 
     class Ausgaenge(ausgaenge.Attrappe):
         async def sende_handy(self, sitzung, thema, titel, *rest):
@@ -2512,6 +2517,7 @@ def test_haengende_dienste_halten_den_takt_nie_lange_auf(tmp_path, monkeypatch):
             await k.takt(beginn + timedelta(seconds=t))
             dauern.append(uhr[0] - t)
             uhr[0] += 5
+            await asyncio.sleep(0)
     r(lauf())
     assert max(dauern) <= 90, max(dauern)
     warnungen = [t for titel, t in versucht if titel == "Zeit zum Losgehen"]

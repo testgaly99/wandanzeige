@@ -152,6 +152,41 @@ def test_huelle_beginnt_nach_langem_lauf_wieder_bei_einer_sekunde(monkeypatch):
     assert pausen == [1, 2, 4, 1, 2]
 
 
+def test_langer_kalender_haelt_takt_und_waechter_nicht_auf(tmp_path):
+    """Laden und Rechnen dauerten im Emulator bis 110 s am Stück; bei 120 s startet der Wächter neu, und alles begänne von vorn."""
+    ein.speichere(tmp_path / "einstellungen.json", demo.demo_einstellungen(START))
+    ein.speichere_geheimnisse(tmp_path / "geheimnisse.json", demo.DEMO_GEHEIMNISSE)
+    gefuettert, begonnen, beendet = [], [], []
+
+    async def ablauf():
+        tor, quellen, jetzt = asyncio.Event(), demo.DemoQuellen(lambda: START), [START]
+        hole = quellen.kalender.hole_ics
+
+        async def hole_ics(sitzung, url):
+            begonnen.append(url)
+            try:
+                await tor.wait()
+            finally:
+                beendet.append(url)
+            return await hole(sitzung, url)
+        quellen.kalender = types.SimpleNamespace(hole_ics=hole_ics, termine=quellen.kalender.termine)
+        async with laufend(tmp_path, quellen=quellen, uhr=lambda: jetzt[0], fuettere=lambda: gefuettert.append(1)) as lauf:
+            lauf.kern.uhr_gestellt = True
+            await warte(lambda: begonnen)
+            n = len(gefuettert)
+            jetzt[0] += timedelta(minutes=16)  # wieder fällig, aber der erste läuft noch
+            await warte(lambda: len(gefuettert) > n + 5)
+            assert len(begonnen) == 1 and not lauf.kern.kal
+            tor.set()
+            await warte(lambda: lauf.kern.kal)
+            tor.clear()
+            jetzt[0] += timedelta(minutes=16)
+            n = len(begonnen)
+            await warte(lambda: len(begonnen) > n)
+        assert len(beendet) == len(begonnen)  # beim Beenden abgebrochen, nichts läuft weiter
+    asyncio.run(ablauf())
+
+
 def test_waechter_wird_nur_nach_einem_fertigen_takt_gefuettert(tmp_path, monkeypatch, caplog):
     gefuettert, tor = [], asyncio.Event()
 
