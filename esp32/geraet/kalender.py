@@ -692,11 +692,31 @@ def _vorbei(zeilen, xwr, grenze):
         return False
 
 
+ANFANG, SCHLUSS = b"\nBEGIN:VEVENT", b"\nEND:VEVENT"
+KURZ = 2048  # bis dahin bleibt ein Termin beim Laden, wie er ist
+
+
+def _alt(block, grenztag):
+    """Ist dieser VEVENT ein Einzeltermin, der vor `grenztag` (b"JJJJMMTT") endete? Nur eingebaute Suchen, keine Schleife
+    über Zeilen (in MicroPython teuer). Im Zweifel nein; die Grenze ist die aus `_egal`."""
+    b = block.replace(b"\r", b"").replace(b"\n ", b"").replace(b"\n\t", b"").upper()
+    if b"\nRRULE" in b or b"\nRDATE" in b or b"\nRECURRENCE-ID" in b:
+        return False
+    t = b.split(b"\nDTEND")
+    if len(t) == 1 and b"\nDURATION" not in b:
+        t = b.split(b"\nDTSTART")
+    if len(t) != 2:
+        return False
+    tag = t[1].split(b"\n")[0].split(b":")[-1][:8]
+    return len(tag) == 8 and tag.isdigit() and tag < grenztag
+
+
 async def hole_ics(sitzung, url):
-    """Liest zeilenweise und gibt eine ausgedünnte ICS zurück: nur VEVENT, ohne lange vergangene Einzeltermine."""
+    """Gibt eine ausgedünnte ICS zurück: nur VEVENT, ohne lange vergangene Einzeltermine. Termin für Termin statt Zeile für
+    Zeile, denn hier läuft die Frist; genau gelesen wird erst in termine_async."""
     fehler = None
     try:
-        # 25 s statt 15, weil beim Laden gelesen wird; mehr hält den Takt an, bis der Wächter neu startet
+        # 25 s statt 15, weil beim Laden gesiebt wird; mehr hält den Takt an, bis der Wächter neu startet
         async with sitzung.get(url, headers={"User-Agent": "wandanzeige/" + VERSION},
                                timeout=aiohttp.ClientTimeout(total=25)) as r:
             r.raise_for_status()
@@ -705,7 +725,9 @@ async def hole_ics(sitzung, url):
             if int(r.headers.get("Content-Length") or 0) > MAX_BYTES:
                 raise QuelleFehler("Kalender: Antwort zu groß")
             leser, aus, summe = _Leser(), [], 0
-            grenze = _instant((_heute().toordinal() - 2) * 86400, "B")
+            heute = _heute().toordinal()
+            grenze, d = _instant((heute - 2) * 86400, "B"), date.fromordinal(heute - 3)
+            grenztag = b"%04d%02d%02d" % (d.year, d.month, d.day)
 
             def nimm(events):
                 kopf = leser.kopf.get(b"X-WR-TIMEZONE")
@@ -714,12 +736,38 @@ async def hole_ics(sitzung, url):
                     if not _vorbei(ev, xwr, grenze):
                         aus.append(b"\n".join([b"BEGIN:VEVENT"] + ev + [b"END:VEVENT", b""]))
 
+            def siebe(p):
+                """Verteilt p auf `aus` und den Leser, gibt den noch unvollständigen Rest zurück."""
+                ab = 0
+                while True:
+                    i = p.find(ANFANG, ab)
+                    if i < 0:
+                        i = max(ab, len(p) - len(ANFANG) + 1)  # dort kann ein halbes ANFANG stehen
+                        nimm(leser.fuettere(p[ab:i]))
+                        return p[i:]
+                    if leser.teile or (leser.rest + p[ab:i]).strip():  # sonst nur ein Zeilenende
+                        nimm(leser.fuettere(p[ab:i] + b"\n\n"))  # nach einer Leerzeile hält der Leser nichts mehr zurück
+                    j = p.find(SCHLUSS, i)
+                    if j < 0:
+                        if len(p) - i <= LANG:
+                            return p[i:]
+                        nimm(leser.fuettere(p[i:]))  # überlanger Termin: der Leser hält nie mehr als LANG
+                        return b""
+                    ab = j + len(SCHLUSS)
+                    block = p[i:ab]
+                    if len(block) > KURZ:
+                        nimm(leser.fuettere(block + b"\n\n"))
+                    elif not _alt(block, grenztag):
+                        aus.append(block[1:] + b"\n")
+
+            rest = b""
             async for teil in r.content.iter_chunked(4096):
                 summe += len(teil)
                 if summe > MAX_BYTES:
                     raise QuelleFehler("Kalender: Antwort zu groß")
-                nimm(leser.fuettere(teil))
+                rest = siebe(rest + teil)
                 await asyncio.sleep(0)  # der Takt läuft zwischen den Stücken weiter
+            nimm(leser.fuettere(rest))
             nimm(leser.ende())
     except (aiohttp.ClientError, asyncio.TimeoutError, OSError, EOFError) as ex:  # ohne str(ex): enthält die Adresse
         fehler = type(ex).__name__

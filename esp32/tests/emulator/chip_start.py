@@ -94,7 +94,18 @@ async def melden():
 main.melde_speicher = melden
 from wandanzeige.quellen import kalender
 
-rechne = kalender.termine_async
+rechne, hole = kalender.termine_async, kalender.hole_ics
+
+
+async def geholt(sitzung, url):
+    t, wie = time.ticks_ms(), "ok"
+    try:
+        return await hole(sitzung, url)
+    except Exception as x:
+        wie = str(x)  # im Protokoll des Programms steht nur die Art; die Texte von hole_ics sind ohne Adresse
+        raise
+    finally:
+        print("@H" + json.dumps({"ms": seit(t), "wie": wie}))
 
 
 async def gemessen(ics, von, tage):
@@ -104,5 +115,5 @@ async def gemessen(ics, von, tage):
     return ts
 
 
-kalender.termine_async = gemessen
+kalender.termine_async, kalender.hole_ics = gemessen, geholt
 main.los(Leitung())

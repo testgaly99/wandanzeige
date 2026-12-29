@@ -146,12 +146,59 @@ def test_hole_ics_duennt_aus_und_aendert_das_ergebnis_nicht(monkeypatch):
               ["UID:kaputt", "DTSTART:2020xx", "SUMMARY:Kaputt"])
     roh = roh.replace(b"BEGIN:VEVENT", b"BEGIN:VTIMEZONE\r\nDTSTART:19700101T000000\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT", 1)
     duenn = holen([roh[i:i + 7] for i in range(0, len(roh), 7)])
-    for weg in (b"Alt", b"DESCRIPTION", b"VALARM", b"Wecker", b"VTIMEZONE"):
+    for weg in (b"Alt", b"VTIMEZONE"):
         assert weg not in duenn
     for da in (b"Knapp", b"Serie", b"Ausnahme", b"Kaputt"):
         assert da in duenn
     for von in (date(2027, 1, 1), date(2027, 3, 8)):
         assert termine([("K", duenn)], von, 3) == termine([("K", roh)], von, 3)
+
+
+GOOGLE = ["DTSTAMP:20270301T100000Z", "CREATED:20200101T100000Z", "DESCRIPTION:Text\\, der umbricht", " und weitergeht", "SEQUENCE:0",
+          "STATUS:CONFIRMED", "TRANSP:OPAQUE", "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-P0DT0H30M0S", "END:VALARM"]
+
+
+def test_vergangenes_faellt_weg_ohne_zeilenweise_gelesen_zu_werden(monkeypatch):
+    """Am Chip kostet jede gelesene Zeile Zeit: Mit 1.000 alten Terminen riss das Laden die Frist von 25 s (P100)."""
+    monkeypatch.setattr(kalender, "_heute", lambda: date(2027, 3, 10))
+    alt = [["DTSTART:2020%02d01T100000Z" % (1 + n % 12), "DTEND:2020%02d01T110000Z" % (1 + n % 12), "UID:a%d" % n, *GOOGLE] for n in range(300)]
+    roh = ics(*alt[:150], ["UID:neu", "DTSTART:20270310T100000Z", "SUMMARY:Neu", *GOOGLE], *alt[150:], kopf=["X-WR-TIMEZONE:Europe/Berlin"])
+    zeile, gelesen = kalender._Leser._zeile, []
+    monkeypatch.setattr(kalender._Leser, "_zeile", lambda self, z, ab: gelesen.append(z) or zeile(self, z, ab))
+    for n in (4096, 11):
+        gelesen.clear()
+        duenn = holen([roh[i:i + n] for i in range(0, len(roh), n)])
+        assert len(gelesen) < 10 and len(duenn) < 1000
+        assert [t.titel for t in termine([("K", duenn)], date(2027, 3, 10), 1)] == ["Neu"]
+
+
+@pytest.mark.parametrize("zeilen", [
+    ["DTSTART:20200101T100000Z", "DTEND:20200101T110000Z", "RRULE:FREQ=WEEKLY"],
+    ["DTSTART:20200101T100000Z", "DTEND:20200101T110000Z", "rrule:FREQ=WEEKLY"],
+    ["DTSTART:20200101T100000Z", "DTEND:20200101T110000Z", "RR", " ULE:FREQ=WEEKLY"],
+    ["DTSTART:20200101T100000Z", "DTEND:20200101T110000Z", "RDATE:20270310T100000Z"],
+    ["DTSTART:20200101T100000Z", "DTEND:20200101T110000Z", "RECURRENCE-ID:20270310T100000Z"],
+    ["DTSTART:20200101T100000Z", "DURATION:P9999D"],
+    ["DTSTART:20200101T100000Z", "DTEND:20200101T110000Z", "DTEND:20270311T110000Z"],
+    ["DTSTART:20200101T100000Z", "DTEND:2020xx"],
+    ["DTSTART:20200101T100000Z", "DTEND:20270311T110000Z"],
+    ["SUMMARY:ohne Zeit"],
+    ["DTSTART;VALUE=DATE:20270308"],
+])
+def test_im_zweifel_bleibt_ein_termin_beim_laden_stehen(monkeypatch, zeilen):
+    monkeypatch.setattr(kalender, "_heute", lambda: date(2027, 3, 10))
+    assert b"UID:x" in holen([ics(["UID:x", *zeilen])])
+
+
+def test_langer_termin_wird_beim_laden_ausgeduennt(monkeypatch):
+    monkeypatch.setattr(kalender, "_heute", lambda: date(2027, 3, 10))
+    roh = ics(["UID:a", "DTSTART:20270310T100000Z", "DESCRIPTION:" + "x" * 5000, "SUMMARY:A"],
+              ["UID:b", "DTSTART:20270310T110000Z", "DESCRIPTION:" + "x" * 90_000, "SUMMARY:B"],
+              ["UID:c", "DTSTART:20270310T120000Z", "SUMMARY:C"])
+    for n in (4096, 13):
+        duenn = holen([roh[i:i + n] for i in range(0, len(roh), n)])
+        assert len(duenn) < 500 and [t.titel for t in termine([("K", duenn)], date(2027, 3, 10), 1)] == ["A", "B", "C"]
+        assert duenn.find(b"UID:a") < duenn.find(b"UID:b") < duenn.find(b"UID:c")  # bei gleicher UID gilt der erste
 
 
 def test_ueberlange_zeilen():
@@ -409,8 +456,10 @@ def test_500_kalender_wie_pi(erzeugte):
 def test_500_ausgeduennt_wie_voll(erzeugte, monkeypatch):
     for nr, (roh, von, tage) in enumerate(erzeugte):
         monkeypatch.setattr(kalender, "_heute", lambda: von)
-        duenn = holen([roh[i:i + 512] for i in range(0, len(roh), 512)])
-        assert termine([("K", duenn)], von, tage) == termine([("K", roh)], von, tage), nr
+        n = (4096, 512, 37)[nr % 3]
+        duenn = holen([roh[i:i + n] for i in range(0, len(roh), n)])
+        voll = termine([("K", roh)], von, tage), kalender.ausgelassen["K"]
+        assert (termine([("K", duenn)], von, tage), kalender.ausgelassen["K"]) == voll, nr
 
 
 # --- Nachbesserung nach der Prüfung -----------------------------------------------------------------
