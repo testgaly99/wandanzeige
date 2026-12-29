@@ -25,6 +25,7 @@ def warte(c):
 
 class _Sofort:
     """asyncio für den Kern: ohne Ereignisschleife läuft die Sende-Aufgabe des Pixoo sofort zu Ende."""
+    Lock = kern.asyncio.Lock  # frei braucht sie keine Ereignisschleife
 
     @staticmethod
     def create_task(c):

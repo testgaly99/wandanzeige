@@ -33,7 +33,9 @@ class Emu:
              "-drive", f"file={flash},if=mtd,format=raw", "-global", "driver=ssi_psram,property=is_octal,value=true",
              "-global", "driver=timer.esp32s3.timg,property=wdt_disable,value=true",
              "-serial", f"tcp:127.0.0.1:{port},server=on,wait=on", "-serial", f"tcp:127.0.0.1:{netz_port},server=on,wait=off"],
-            stdin=subprocess.PIPE, stdout=self.protokoll, stderr=subprocess.STDOUT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            stdin=subprocess.PIPE, stdout=self.protokoll, stderr=subprocess.STDOUT,
+            # Vorrang: Rechnet der PC nebenher, liefe der Chip bis 14-mal langsamer und risse jede Zeitgrenze
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0))
         self.puffer = b""
         for _ in range(50):
             try:

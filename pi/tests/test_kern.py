@@ -12,7 +12,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from conftest import FakeSitzung
-from wandanzeige import ausgaenge, einstellungen as ein
+from wandanzeige import ausgaenge, befehle, einstellungen as ein
 from wandanzeige.einstellungen import STANDARD
 from wandanzeige.einstellungen_api import routen
 from wandanzeige.kern import Kern, brauche_abruf, echte_quellen, veraltet
@@ -322,6 +322,37 @@ def test_quellen_zug_openboards_bus_transitous_mischt_beide(tmp_path, lade_fixtu
     liste = r(a.kern.zeige_abfahrten(None, hm(7, 0)))
     assert [x.fahrt_id for x in liste] == ["syn-1", "tb1", "syn-2"]  # Zeit-Reihenfolge, Bus von OpenBoards fehlt
     assert len(a.sitz.urls(OB)) == 1 and len(a.sitz.urls(STOPTIMES)) == 1
+
+
+def test_zweite_frage_waehrend_des_abrufs_bekommt_dessen_ergebnis(tmp_path, lade_fixture):
+    """Der ESP32 braucht Sekunden je Abruf: Wer gleich noch einmal fragt, hörte „keine aktuelle Verbindung“."""
+    a = Aufbau(tmp_path, einst={"abfahrten_quellen": {"zug": "openboards", "bus": "transitous"}})
+    a.sitz.antworte(OB, json=lade_fixture("openboards/syn_normal.json"))
+    a.sitz.antworte(STOPTIMES, json=stoptimes_bus())
+    echt = a.kern._abfahrten_von
+
+    async def beide():
+        unterwegs, weiter = asyncio.Event(), asyncio.Event()
+
+        async def langsam(q, jetzt):
+            unterwegs.set()
+            await weiter.wait()
+            return await echt(q, jetzt)
+        a.kern._abfahrten_von = langsam
+
+        def frage(jetzt):
+            return asyncio.create_task(befehle.verarbeite(
+                {"id": "1", "intent": "ZuegeZeigen", "slots": {}, "schritt": None, "sitzung": {}}, a.kern, jetzt))
+        eins = frage(hm(7, 0))
+        await unterwegs.wait()
+        zwei = frage(hm(7, 0, 7))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        weiter.set()
+        return (await eins)["sprache"], (await zwei)["sprache"]
+    eins, zwei = r(beide())
+    assert eins == zwei and eins.startswith("Die nächsten Abfahrten")
+    assert len(a.sitz.urls(OB)) == 1 and len(a.sitz.urls(STOPTIMES)) == 1  # weiter höchstens eine Anfrage je Minute
 
 
 FEHLER = [dict(status=429), dict(status=500), dict(fehler=asyncio.TimeoutError()),
@@ -1524,12 +1555,13 @@ def test_einstellungen_speichern_in_der_luecke_meldet_nicht_doppelt(tmp_path):  
                                 "Ohne aktuelle Daten: Geh um 06:40 los (letzter Stand)."]
 
 
-def test_frischer_pi_zeigt_den_qr_code_bis_das_passwort_gesetzt_ist(tmp_path, anzeige_vertrag):  # R19 c
+@pytest.mark.parametrize("start, danach", [(hm(11, 30), "DASHBOARD"), (hm(0, 55), "SCHLAF")], ids=["tags", "nachts"])  # nachts: D-105
+def test_frischer_pi_zeigt_den_qr_code_bis_das_passwort_gesetzt_ist(tmp_path, anzeige_vertrag, start, danach):  # R19 c
     url = "http://192.168.1.50:8080/einstellungen"
     (tmp_path / "web").mkdir()
     k = Kern.laden(tmp_path, echte_quellen(), ausgaenge.Attrappe(), True, sitzung=Sitzung(), einstellungen_url=lambda: url)
-    t, ansichten = hm(11, 30), set()
-    while t < hm(11, 40):  # länger als ein Overlay gilt (2 Min.), Takt alle 5 s
+    t, ansichten = start, set()
+    while t < start + timedelta(minutes=10):  # länger als ein Overlay gilt (2 Min.), Takt alle 5 s
         r(k.takt(t))
         for s in (0, 4):
             d = k.anzeige_daten(t + timedelta(seconds=s))
@@ -1547,9 +1579,9 @@ def test_frischer_pi_zeigt_den_qr_code_bis_das_passwort_gesetzt_ist(tmp_path, an
                 assert p.status == 204
     r(passwort_setzen())
     r(k.takt(t))  # beim nächsten Takt ist der QR-Code weg, nicht erst nach Ablauf
-    assert k.anzeige_daten(t)["ansicht"] == "DASHBOARD"
+    assert k.anzeige_daten(t)["ansicht"] == danach
     taktet(SimpleNamespace(kern=k), t, t + timedelta(minutes=5), 5)
-    assert k.anzeige_daten(t + timedelta(minutes=5))["ansicht"] == "DASHBOARD"
+    assert k.anzeige_daten(t + timedelta(minutes=5))["ansicht"] == danach
     # kaputte Datei mit Passwort und Zugangsdaten: kein QR-Code (Passwort-setzen ist gesperrt)
     c = unter(tmp_path, "c")
     (c / "geheimnisse.json").write_text("{kaputt", encoding="utf-8")

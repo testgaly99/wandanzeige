@@ -107,9 +107,12 @@ def test_alexa_bis_pixoo_und_warnung(waechter_geprueft, emu_zerts, tmp_path):  #
                       f"alle {bilder} Bilder nach {ganz()[0][0] - t:.1f} s")
 
         # gleich nach dem Start baut der Chip noch Verbindungen auf: der Worker darf seinen Ersatzsatz sagen, die Tafel muss folgen
-        frage("ZuegeZeigen", bilder=8, langsam=True)
+        frage("ZuegeZeigen", langsam=True)
+        # gleich noch einmal, auch mitten im ersten Abruf: Daten unter 60 s alt (kern._hole_quelle), der Satz kommt vom Chip selbst
+        frage("ZuegeZeigen", erwartet="Die nächsten Abfahrten", bilder=8)
         frage("Ausblenden", bilder=1)
-        frage("ZuegeZeigen", bilder=8)
+        # inzwischen meist über 60 s: neuer Abruf über zwei neue Verbindungen, im Emulator 5,6 bis 7,9 s
+        frage("ZuegeZeigen", bilder=8, langsam=True)
         frage("Ausblenden", bilder=1)
         frage("RouteFrage", "ziel=Musterhausen", erwartet="Geh um")
         frage("RouteStarten", erwartet="warne dich")

@@ -211,6 +211,7 @@ class Kern:
         self._pixoo_vor = []  # einmalige Aufrufe, vor dem nächsten Bild (Summer, alte Tafel aus)
         self._pixoo_soll = None  # neuester Auftrag (jetzt, Adresse, Token, (Daten, Kürzel)); ältere zählen nicht mehr
         self._letzter, self._erfolg, self._ausfall_seit = {}, {}, {}
+        self._quellensperre = {}  # Quelle -> Lock
         self._fahrt_letzte, self._fahrt_erfolg, self._orte = {}, {}, {}
         self._temp_h = OrderedDict()  # Reihenfolge der Hinweise; dicts sind in MicroPython ungeordnet
         self._bildschirm, self._bildschirm_versuch, self._bildschirm_am = None, None, None
@@ -482,19 +483,20 @@ class Kern:
     async def _hole_quelle(self, q, jetzt) -> Optional[list[Abfahrt]]:
         """Höchstens eine Anfrage je Quelle und Minute (Zusage an die DB, A4.1 M2), egal welcher Weg fragt: Innerhalb
         der Minute kommt der Cache, nach einem Fehlschlag None (alte Daten nie als frisch ausgeben)."""
-        v = self._letzter.get(q)
-        if v is not None and _u(jetzt) - _u(v) < timedelta(seconds=INTERVALL_S["abfahrten"]):
-            c = self.ab_cache.get(q)
-            return c[0] if c and c[1] == v else None
-        self._letzter[q] = jetzt
-        try:
-            items = await self._abfahrten_von(q, jetzt)
-        except Exception as x:
-            self._fehl(q, jetzt, x)
-            return None
-        self.ab_cache[q] = (items, jetzt)
-        self._ok(q, jetzt)
-        return items
+        async with self._quellensperre.setdefault(q, asyncio.Lock()):  # läuft schon ein Abruf, zählt dessen Ergebnis
+            v = self._letzter.get(q)
+            if v is not None and _u(jetzt) - _u(v) < timedelta(seconds=INTERVALL_S["abfahrten"]):
+                c = self.ab_cache.get(q)
+                return c[0] if c and c[1] == v else None
+            self._letzter[q] = jetzt
+            try:
+                items = await self._abfahrten_von(q, jetzt)
+            except Exception as x:
+                self._fehl(q, jetzt, x)
+                return None
+            self.ab_cache[q] = (items, jetzt)
+            self._ok(q, jetzt)
+            return items
 
     async def _hole_abfahrten_alle(self, jetzt):
         self._letzter["abfahrten"] = jetzt
