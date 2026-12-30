@@ -61,6 +61,11 @@ def verspaetung_min(soll: datetime, ist: datetime) -> int:
     return int((ist.astimezone(UTC) - soll.astimezone(UTC)).total_seconds() // 60)
 
 
+def minuten_bis(t: datetime, jetzt: datetime) -> int:
+    """Volle Minuten ab der laufenden Minute, nie negativ: Anzeige und Alexa nennen so dieselbe Zahl."""
+    return max(0, int((t.astimezone(UTC) - jetzt.replace(second=0, microsecond=0).astimezone(UTC)).total_seconds() // 60))
+
+
 def status_text(status: Status, soll: datetime, ist: Optional[datetime]) -> str:
     if status is Status.AUSFALL:
         return "fällt aus"

@@ -62,7 +62,7 @@ def test_antwort_hat_v4_form():
 def test_route_ein_treffer_nennt_satz_und_ort():
     k = _kern(ortssuche=[MITTE], frage_route=(_verb(_t(12, 17)), _verb(_t(12, 37))))
     a = _lauf("RouteFrage", k, {"ziel": "Musterhausen"})
-    assert a["sprache"] == "Nach Musterhausen Mitte: Geh um 12:09 los, die S9 fährt um 12:17. Plan B: Geh um 12:29 los."
+    assert a["sprache"] == "Nach Musterhausen Mitte: Geh um 12:09 los, die S9 fährt in 17 Minuten, um 12:17. Plan B: Geh um 12:29 los."
     assert a["ende"] is False
     n, arg = k.aufrufe[-1]
     assert n == "frage_route" and arg["ziel"] == MITTE and arg["zeit"] is None
@@ -167,7 +167,7 @@ def test_zuege_zeigen_filter_nur_diesmal():
     k = _kern(zeige_abfahrten=[abf], status=_status(("openboards", True, JETZT.astimezone(UTC).isoformat())))
     a = _lauf("ZuegeZeigen", k, {"filter": "nur Bus 999"})
     assert k.aufrufe[0] == ("zeige_abfahrten", {"filter": "nur Bus 999", "jetzt": JETZT})
-    assert a["sprache"].startswith("Nur Bus 999: ") and "999 nach Testdorf fährt pünktlich um 12:20" in a["sprache"]
+    assert a["sprache"].startswith("Nur Bus 999: ") and "999 nach Testdorf fährt pünktlich in 20 Minuten, um 12:20" in a["sprache"]
     assert "speichere_einstellungen" not in _namen(k)
     _lauf("ZuegeZeigen", k)  # ohne Filter: kein Rest vom letzten Mal
     assert [x for x in k.aufrufe if x[0] == "zeige_abfahrten"][-1][1]["filter"] is None
@@ -519,7 +519,7 @@ def test_favorit_starten_mit_echtem_kern_nennt_losgehzeit(tmp_path):  # M4
     a.kern.einstellungen["favoriten"] = {"Arbeit": {"name": "Musterhausen Nord", "lat": 50.1, "lon": 10.1,
                                                      "stop_id": "syn_stop_n"}}
     s = _echt_lauf("FavoritStarten", a, {"name": "Arbeit"})["sprache"]
-    assert s.startswith("Okay, Arbeit. ") and "Geh um 12:09 los, die S9 fährt um 12:17" in s
+    assert s.startswith("Okay, Arbeit. ") and "Geh um 12:09 los, die S9 fährt in 47 Minuten, um 12:17" in s
 
 
 def test_kein_beispielsatz_der_warnung_ohne_linie():  # M5

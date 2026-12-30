@@ -30,7 +30,7 @@ from .pixoo import HERZSCHLAG, PixooAttrappe, adresse_aus
 from .pixoo_abfahrten import sichtbare_zeilen
 from .pixoo_bild import rendere_schritte
 from .modelle import (BERLIN, UTC, Abfahrt, Abschnitt, Ansicht, KontingentErschoepft, Ort, Status,
-                      Verbindung, losgehzeit, status_aus, status_text, zu_berlin)
+                      Verbindung, losgehzeit, minuten_bis, status_aus, status_text, zu_berlin)
 from .quellen import QuelleFehler
 from .quellen.openboards import linie_norm
 from .quellen.transitous import VERSION, user_agent
@@ -1154,7 +1154,7 @@ class Kern:
         los = losgehzeit(f.verbindung, fuss)
 
         def in_min(t):
-            return max(0, int((_u(t) - _u(_min(jetzt))).total_seconds() // 60))
+            return minuten_bis(t, jetzt)
         danach = [f"danach: {_fahrten(x.verbindung)[0].linie or 'Fahrt'} um {_hm(_fahrten(x.verbindung)[0].ab_ist or _fahrten(x.verbindung)[0].ab_soll)}, "
                   + ("keine Verbindung." if "KEINE_VERBINDUNG" in x.gemeldet  # auch hier nie „los in“ (R18, R30)
                      else f"los in {in_min(losgehzeit(x.verbindung, fuss))} Min.")
@@ -1192,7 +1192,7 @@ class Kern:
         def zeile(a: Abfahrt) -> dict:
             live = a.ist or a.soll
             return {"linie": a.linie, "ziel": a.ziel, "art": a.art, "zeit": _hm(live),
-                    "in_min": max(0, int((_u(live) - _u(_min(jetzt))).total_seconds() // 60)), "status": a.status.name,
+                    "in_min": minuten_bis(live, jetzt), "status": a.status.name,
                     "status_text": status_text(a.status, a.soll, a.ist), "gleis": a.gleis,
                     "position": None}  # Fahrzeug auf der Strecke: noch keine Quelle (Aufgabe 7)
         liste = self._abfahrten_liste(jetzt, self.filter)

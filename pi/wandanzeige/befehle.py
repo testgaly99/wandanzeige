@@ -84,7 +84,7 @@ async def _route(b, kern, jetzt, ort, anfrage):
         return _antwort(b, grund)
     if a is not None and not hat_prognose(a) and not erste_fahrt(a).ausfall:
         _offen["warnen"] = (jetzt,)  # nur der Merker für das „Ja“; die Route selbst steht im Kern
-    return _antwort(b, routen_satz(a, p, kern.einstellungen["fussweg_min"], ort.name))
+    return _antwort(b, routen_satz(a, p, kern.einstellungen["fussweg_min"], ort.name, jetzt))
 
 
 def _abfahrten_stand(kern, jetzt):
@@ -110,7 +110,7 @@ async def _zuege_zeigen(b, kern, jetzt):
         if stand is None:
             return _antwort(b, "Gerade keine aktuelle Verbindung zu den Abfahrtsdaten.")
         return _antwort(b, f"Die Abfahrtsdaten sind von {stand:%H:%M}, gerade keine aktuelle Verbindung.")
-    return _antwort(b, abfahrten_satz(liste, f if getattr(kern, "filter", f) else None))  # FakeKern hat kein `filter`
+    return _antwort(b, abfahrten_satz(liste, f if getattr(kern, "filter", f) else None, jetzt))  # FakeKern hat kein `filter`
 
 
 async def _ausblenden(b, kern, jetzt):
@@ -196,7 +196,7 @@ async def _favorit_starten(b, kern, jetzt):
         rt = getattr(kern, "zuletzt_gestartet", None)  # außerhalb von V6 (A4.4-R10); FakeKern hat es nicht
         if rt is None:
             return _antwort(b, f"Okay, {name}.")
-        satz = routen_satz(rt.plan_a, rt.plan_b, kern.einstellungen["fussweg_min"], rt.ziel.name)
+        satz = routen_satz(rt.plan_a, rt.plan_b, kern.einstellungen["fussweg_min"], rt.ziel.name, jetzt)
         return _antwort(b, f"Okay, {name}. " + satz.removesuffix(" Soll ich dich warnen?"))  # schon gestartet
     return _antwort(b, f"Den Favoriten {name} kenne ich nicht.")
 
