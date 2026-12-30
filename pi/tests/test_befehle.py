@@ -167,7 +167,7 @@ def test_zuege_zeigen_filter_nur_diesmal():
     k = _kern(zeige_abfahrten=[abf], status=_status(("openboards", True, JETZT.astimezone(UTC).isoformat())))
     a = _lauf("ZuegeZeigen", k, {"filter": "nur Bus 999"})
     assert k.aufrufe[0] == ("zeige_abfahrten", {"filter": "nur Bus 999", "jetzt": JETZT})
-    assert a["sprache"].startswith("Nur Bus 999: ") and "999 nach Testdorf um 12:20" in a["sprache"]
+    assert a["sprache"].startswith("Nur Bus 999: ") and "999 nach Testdorf fährt pünktlich um 12:20" in a["sprache"]
     assert "speichere_einstellungen" not in _namen(k)
     _lauf("ZuegeZeigen", k)  # ohne Filter: kein Rest vom letzten Mal
     assert [x for x in k.aufrufe if x[0] == "zeige_abfahrten"][-1][1]["filter"] is None

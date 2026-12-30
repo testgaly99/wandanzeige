@@ -9,7 +9,8 @@ from typing import Literal, Optional
 
 from .feiertage import ist_feiertag_bayern
 from .modelle import (BERLIN, UTC, Abschnitt, Ort, Status, Verbindung, losgehzeit, status_aus,
-                      status_text, zu_berlin)
+                      zu_berlin)
+from .sprache import verspaetung_text
 
 HINWEIS_VOICE_MONKEY = ("Voice Monkey ist fast aufgebraucht: Lampen und Ansage pausieren "
                         "bis zum Monatsanfang, Bildschirm und Handy laufen weiter.")
@@ -199,7 +200,7 @@ def _status(a: Abschnitt) -> Status:
 def _zeit(a: Abschnitt) -> str:
     s = _status(a)
     if s is Status.VERSPAETET:
-        return f"{_hm(_ab(a))} (statt {_hm(a.ab_soll)}, {status_text(s, a.ab_soll, a.ab_ist)})"
+        return f"{_hm(_ab(a))} (statt {_hm(a.ab_soll)}, {verspaetung_text(a.ab_soll, a.ab_ist)})"
     if s is Status.KEINE_PROGNOSE:
         return f"{_hm(_ab(a))} (ohne Prognose, es gilt die Fahrplanzeit)"
     return _hm(_ab(a))

@@ -1,5 +1,5 @@
 """Sätze für die Alexa-Antworten (A1.8). Reine Textfunktionen, keine Uhr, keine Netzzugriffe."""
-from .modelle import BERLIN, UTC, Abfahrt, Abschnitt, Status, Verbindung, losgehzeit, status_aus, status_text
+from .modelle import BERLIN, UTC, Abfahrt, Abschnitt, Status, Verbindung, losgehzeit, status_aus, verspaetung_min
 
 
 def uhrzeit(dt) -> str:
@@ -36,11 +36,26 @@ def routen_satz(a, b, fussweg_min: int, ort_name: str) -> str:
     return satz
 
 
+def verspaetung_text(soll, ist) -> str:
+    """Zum Vorlesen; „+4“ steht nur auf dem Bildschirm."""
+    n = verspaetung_min(soll, ist)
+    return "eine Minute Verspätung" if n == 1 else f"{n} Minuten Verspätung"
+
+
+def _abfahrt_satz(x: Abfahrt) -> str:
+    wer, zeit = f"{x.linie} nach {x.ziel}", uhrzeit(x.ist or x.soll)
+    if x.status is Status.AUSFALL:
+        return f"{wer} um {zeit} fällt aus."
+    if x.status is Status.VERSPAETET:
+        return f"{wer} hat {verspaetung_text(x.soll, x.ist)} und fährt um {zeit}."
+    if x.status is Status.KEINE_PROGNOSE:
+        return f"{wer} fährt laut Fahrplan um {zeit}, noch keine Prognose."
+    return f"{wer} fährt pünktlich um {zeit}."
+
+
 def abfahrten_satz(abfahrten: list[Abfahrt], filter_text) -> str:
     vor = f"{filter_text[0].upper()}{filter_text[1:]}: " if filter_text else ""
     if not abfahrten:
         return f"{vor}Gerade fährt nichts."
-    teile = []
-    for x in sorted(abfahrten, key=lambda x: (x.ist or x.soll).astimezone(UTC))[:3]:
-        teile.append(f"{x.linie} nach {x.ziel} um {uhrzeit(x.ist or x.soll)}, {status_text(x.status, x.soll, x.ist)}")
-    return f"{vor}Die nächsten Abfahrten: " + "; ".join(teile) + "."
+    naechste = sorted(abfahrten, key=lambda x: (x.ist or x.soll).astimezone(UTC))[:3]
+    return f"{vor}Die nächsten Abfahrten: " + " ".join(_abfahrt_satz(x) for x in naechste)

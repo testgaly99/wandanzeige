@@ -57,13 +57,17 @@ def status_aus(soll: datetime, ist: Optional[datetime], echtzeit: bool, ausfall:
     return Status.PUENKTLICH
 
 
+def verspaetung_min(soll: datetime, ist: datetime) -> int:
+    return int((ist.astimezone(UTC) - soll.astimezone(UTC)).total_seconds() // 60)
+
+
 def status_text(status: Status, soll: datetime, ist: Optional[datetime]) -> str:
     if status is Status.AUSFALL:
         return "fällt aus"
     if status is Status.KEINE_PROGNOSE:
         return "keine Prognose"
     if status is Status.VERSPAETET:
-        return f"+{int((ist.astimezone(UTC) - soll.astimezone(UTC)).total_seconds() // 60)}"
+        return f"+{verspaetung_min(soll, ist)}"
     return "pünktlich"
 
 

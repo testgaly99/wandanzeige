@@ -147,7 +147,7 @@ def test_verspaetung_ueber_zeitumstellung_wird_richtig_gerechnet():
     spaet = Verbindung((A("zug", "S9", "a", "b", soll, U(soll, 20), ist=10),))
     ev = bewerte(f, [spaet], U(soll, -2), e)
     assert [x.art for x in ev] == ["VERSPAETUNG"]
-    assert "Geh um 02:57 los" in ev[0].text and "02:05 (statt 02:55, +10)" in ev[0].text
+    assert "Geh um 02:57 los" in ev[0].text and "02:05 (statt 02:55, 10 Minuten Verspätung)" in ev[0].text
 
 
 # --- Verspätung, Meldungen, Dopplung ---------------------------------------
@@ -157,7 +157,7 @@ def test_verspaetung_nur_einmal_je_wert():
     assert bewerte(f, [f.verbindung], T(11, 59), e) == []
     spaet = Verbindung((S9(ist=5),))
     ev = bewerte(f, [spaet], T(12, 1), e)
-    assert [x.art for x in ev] == ["VERSPAETUNG"] and "+5" in ev[0].text
+    assert [x.art for x in ev] == ["VERSPAETUNG"] and "5 Minuten Verspätung" in ev[0].text
     assert bewerte(f, [spaet], T(12, 3), e) == []
     assert bewerte(f, [Verbindung((S9(ist=6),))], T(12, 5), e) == []  # Losgehzeit nur 1 Min. anders
     assert bewerte(f, [Verbindung((S9(ist=7),))], T(12, 7), e)[0].art == "VERSPAETUNG"
@@ -172,7 +172,7 @@ def test_verspaetung_erst_ab_2_min_aenderung_der_losgehzeit():
     assert [x.art for x in bewerte(g, [g.verbindung], T(11, 59), e)] == ["WARNUNG_START"]
     assert bewerte(g, [Verbindung((S9(ist=3),))], T(12, 1), e) == []
     ev = bewerte(g, [Verbindung((S9(ist=4),))], T(12, 3), e)  # +2 -> +4: 2 Min. ggü. der Meldung
-    assert [x.art for x in ev] == ["VERSPAETUNG"] and "+4" in ev[0].text
+    assert [x.art for x in ev] == ["VERSPAETUNG"] and "4 Minuten Verspätung" in ev[0].text
 
 
 def test_verspaetung_sinkt_wieder_wird_gemeldet():
@@ -215,7 +215,7 @@ def test_keine_verbindung_bei_wechselnder_verspaetung_nur_einmal():
     # Anschluss klappt wieder (+2): die Erholung kommt bestätigt, mit der zweiten heilen Antwort
     assert bewerte(f, [Verbindung((S9(ist=2), BUS(T(12, 45))))], T(12, 12), e) == []
     assert bewerte(f, [Verbindung((S9(ist=2), BUS(T(12, 45))))], T(12, 13), e) == [Ereignis(
-        "ERHOLUNG", "Die Verbindung klappt wieder: Geh um 12:11 los, die S9 fährt um 12:19 (statt 12:17, +2).")]
+        "ERHOLUNG", "Die Verbindung klappt wieder: Geh um 12:11 los, die S9 fährt um 12:19 (statt 12:17, 2 Minuten Verspätung).")]
     # platzt erneut: wird wieder gemeldet
     ev = bewerte(f, [Verbindung((S9(ist=6), BUS(T(12, 45))))], T(12, 14), e)
     assert [x.art for x in ev] == ["KEINE_VERBINDUNG"]

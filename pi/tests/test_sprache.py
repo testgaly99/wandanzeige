@@ -57,17 +57,21 @@ def test_abfahrten_satz():
          _abf("S9", "Musterhausen", "zug", 12, 57, Status.AUSFALL)]
     s = abfahrten_satz(a, None)
     assert s.startswith("Die nächsten Abfahrten: ")
-    assert "S9 nach Musterhausen um 12:17, pünktlich" in s
-    assert "999 nach Testdorf um 12:24, +4" in s
-    assert "um 12:37, keine Prognose" in s
-    assert "12:57" not in s  # höchstens 3
+    assert s == ("Die nächsten Abfahrten: S9 nach Musterhausen fährt pünktlich um 12:17. "
+                 "999 nach Testdorf hat 4 Minuten Verspätung und fährt um 12:24. "
+                 "S9 nach Musterhausen fährt laut Fahrplan um 12:37, noch keine Prognose.")  # höchstens 3
 
 
 def test_abfahrten_satz_ausfall_und_filter_und_leer():
-    assert "fällt aus" in abfahrten_satz([_abf("S9", "X", "zug", 12, 17, Status.AUSFALL)], None)
+    assert abfahrten_satz([_abf("S9", "X", "zug", 12, 17, Status.AUSFALL)], None).endswith(": S9 nach X um 12:17 fällt aus.")
     assert abfahrten_satz([_abf("999", "Testdorf", "bus", 12, 20)], "nur Bus 999").startswith("Nur Bus 999: ")
     assert abfahrten_satz([], "nur Busse") == "Nur Busse: Gerade fährt nichts."
     assert abfahrten_satz([], None) == "Gerade fährt nichts."
+
+
+def test_abfahrten_satz_eine_minute_in_der_einzahl():
+    s = abfahrten_satz([_abf("S9", "X", "zug", 12, 17, Status.VERSPAETET, _t(12, 18))], None)
+    assert s.endswith(": S9 nach X hat eine Minute Verspätung und fährt um 12:18.")
 
 
 def test_routen_satz_ausfall_wird_nicht_als_fahrt_genannt():
