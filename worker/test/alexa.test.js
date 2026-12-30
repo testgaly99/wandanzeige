@@ -75,8 +75,8 @@ test("eigene Slot-Typen: ohne ER_SUCCESS_MATCH zählt das gesprochene Wort", () 
 test("Amazon-Typen liefern immer slot.value, auch wenn eine Auflösung dabei ist", () => {
   const a = auszug(intent("Warnung", slot("linie", "Bus 999", { kanon: "999" }), slot("zeit", "07:27", { kanon: "falsch" })));
   assert.deepEqual(a.slots, { linie: "999", zeit: "07:27" });
-  const suche = auszug(intent("RouteFrageSuche", slot("ziel", "musterhausen mitte", { kanon: "Musterhausen Mitte" })));
-  assert.deepEqual(suche.slots, { ziel: "musterhausen mitte" });
+  const suche = auszug(intent("RouteFrageSuche", slot("suche", "musterhausen mitte", { kanon: "Musterhausen Mitte" })));
+  assert.deepEqual(suche.slots, { suche: "musterhausen mitte" });
   assert.deepEqual(auszug(intent("Auswahl", slot("nummer", "2", { kanon: "7" }))).slots, { nummer: "2" });
 });
 

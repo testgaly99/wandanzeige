@@ -209,8 +209,7 @@ test("produktion_ignoriert_testwurzel: ohne UMGEBUNG \"test\" wird TEST_* nie be
       const { zeilen, ergebnis } = await mitLog(async () => worker.fetch(await alexaAnfrage(intent("Ausblenden")), env));
       assert.equal(ergebnis.status, 400, String(umgebung));
       assert.equal(env.aufrufe.length, 0);
-      // heute: WURZELN ist leer (bis N2); danach: die Test-Kette passt zu keiner echten Wurzel
-      assert.ok(["keine Wurzeln", "Kette nicht vertrauenswürdig"].includes(JSON.parse(zeilen[0]).ergebnis), zeilen[0]);
+      assert.equal(JSON.parse(zeilen[0]).ergebnis, "Kette nicht vertrauenswürdig"); // die Test-Kette passt zu keiner echten Wurzel
     }
     assert.ok(abrufe.every((u) => u === KETTEN_URL), "abgerufen wird nur die geprüfte Amazon-URL");
   } finally {

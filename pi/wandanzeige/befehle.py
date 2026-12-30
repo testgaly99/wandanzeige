@@ -120,7 +120,7 @@ async def _ausblenden(b, kern, jetzt):
 
 async def _route_frage(b, kern, jetzt):
     s = b["slots"]
-    ziel = s.get("ziel")
+    ziel = s.get("ziel") or s.get("suche")  # eigener Name in RouteFrageSuche: Alexa erlaubt je Slotnamen nur einen Typ
     if not ziel:
         return _antwort(b, "Wohin willst du?")
     zeit, frage = _zeitpunkt(s, jetzt)

@@ -4,7 +4,7 @@
 // Slots mit Amazon-Typ (AMAZON.TIME, .DATE, .NUMBER, .SearchQuery) liefern immer das gesprochene slot.value.
 // Ein Test gleicht die Liste mit skill/interaktionsmodell.de-DE.json ab.
 export const AMAZON_SLOTS = new Set([
-  "RouteFrage.zeit", "RouteFrage.datum", "RouteFrageSuche.ziel", "Warnung.zeit", "Pause.bis", "Pause.nur_am", "Auswahl.nummer",
+  "RouteFrage.zeit", "RouteFrage.datum", "RouteFrageSuche.suche", "Warnung.zeit", "Pause.bis", "Pause.nur_am", "Auswahl.nummer",
 ]);
 
 // Kanonwert eines eigenen Slot-Typs: der beste Treffer der Autorität mit ER_SUCCESS_MATCH.

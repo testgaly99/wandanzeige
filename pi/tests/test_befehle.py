@@ -240,13 +240,15 @@ def test_modell_ist_json_und_jeder_intent_hat_zweig():
     assert erwartet <= namen
     assert namen - set(befehle.ZWEIGE) == set(), "Intent ohne Zweig in befehle.py"
     typen = {t["name"] for t in m["types"]}
-    slots = {s["name"]: s["type"] for i in m["intents"] for s in i.get("slots", [])}
-    assert {"filter", "ziel", "zeit", "datum", "richtung", "zeitbezug", "linie", "bis", "nur_am", "nummer"} <= set(slots)
+    paare = {(s["name"], s["type"]) for i in m["intents"] for s in i.get("slots", [])}
+    slots = dict(paare)
+    assert len(slots) == len(paare), "Alexa erlaubt je Slotnamen im ganzen Modell nur einen Typ"
+    assert {"filter", "ziel", "suche", "zeit", "datum", "richtung", "zeitbezug", "linie", "bis", "nur_am", "nummer"} <= set(slots)
     for t in slots.values():
         assert t.startswith("AMAZON.") or t in typen, t
     # zwei Fassungen des Ziels (N3): eigener Typ und SearchQuery
-    ziele = {s["type"] for i in m["intents"] for s in i.get("slots", []) if s["name"] == "ziel"}
-    assert "AMAZON.SearchQuery" in ziele and len(ziele) == 2
+    ziele = {slots["ziel"], slots["suche"]}
+    assert ziele == {"ZIEL_ORT", "AMAZON.SearchQuery"}
     # Beispielwerte nur synthetisch
     zv = [v["name"]["value"] for t in m["types"] if t["name"] in ziele for v in t["values"]]
     assert zv and all(v.startswith("Musterhausen") or v.startswith("Testdorf") for v in zv)
@@ -275,7 +277,7 @@ def test_beispielsaetze_sind_gueltige_muster():
             assert len(namen) == len(set(namen)), satz  # jeder Slot höchstens einmal
             assert set(namen) <= set(slots), satz
             if "AMAZON.SearchQuery" in slots.values():
-                assert namen == ["ziel"] and "{ziel}" in satz, satz  # SearchQuery allein im Satz
+                assert namen == ["suche"], satz  # SearchQuery allein im Satz
     sein = [s for i in m["intents"] if i["name"] == "RouteFrage" for s in i["samples"] if "in {ziel} {zeitbezug}" in s]
     assert sein and all("um {zeit}" in s for s in sein)
 
@@ -288,6 +290,13 @@ def test_route_nach_mustersaetze_d129():
             "Route {richtung} nach {ziel} {zeitbezug} {zeit}"} <= set(saetze["RouteFrage"])
     alle = [s.lower() for liste in saetze.values() for s in liste]
     assert len(alle) == len(set(alle)), "Mustersatz doppelt"
+    assert not any(c.isdigit() for s in alle for c in s), "Alexa verlangt Zahlen im Mustersatz als Wort"
+
+
+def test_ziel_aus_der_freien_suche():
+    k = _kern(ortssuche=[MITTE], frage_route=(None, None))
+    _lauf("RouteFrageSuche", k, {"suche": "musterhausen mitte"})
+    assert [(n, arg["ziel"]) for n, arg in k.aufrufe if n == "frage_route"] == [("frage_route", MITTE)]
 
 
 def test_unlesbare_zeit_oder_datum_fragt_nach():

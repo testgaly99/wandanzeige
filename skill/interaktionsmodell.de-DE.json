@@ -72,11 +72,11 @@
         },
         {
           "name": "RouteFrageSuche",
-          "slots": [{"name": "ziel", "type": "AMAZON.SearchQuery"}],
+          "slots": [{"name": "suche", "type": "AMAZON.SearchQuery"}],
           "samples": [
-            "bring mich nach {ziel}",
-            "ich möchte nach {ziel} fahren",
-            "Fahrt nach {ziel}"
+            "bring mich nach {suche}",
+            "ich möchte nach {suche} fahren",
+            "Fahrt nach {suche}"
           ]
         },
         {

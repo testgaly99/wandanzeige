@@ -30,7 +30,7 @@ FAELLE = [
     ("Datum unlesbar", "RouteFrage", {"ziel": "Musterhausen", "datum": "2027-W10"}, 11),
     ("Zeit unlesbar", "RouteFrage", {"ziel": "Musterhausen", "zeit": "MO"}, 11),
     ("Tag ohne Zeit", "RouteFrage", {"ziel": "Musterhausen", "datum": "2027-03-07"}, 11),
-    ("Suche", "RouteFrageSuche", {"ziel": "musterhausen bahnhof"}, 12),
+    ("Suche", "RouteFrageSuche", {"suche": "musterhausen bahnhof"}, 12),
     ("mehrere Orte", "RouteFrage", {"ziel": "viele"}, 13), ("Nummer 7", "Auswahl", {"nummer": "7"}, 13),
     ("Nummer 2", "Auswahl", {"nummer": "2"}, 14), ("ohne Auswahl", "Auswahl", {"nummer": "1"}, 14),
     ("nichts gefunden", "RouteFrage", {"ziel": "nirgends"}, 15),
